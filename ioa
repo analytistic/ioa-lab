@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+py=python3
+if [ -x .venv/bin/python ]; then py=.venv/bin/python; fi
+case "${1:-}" in
+  a2a) shift; exec "$py" -m network.gateway "$@" ;;
+  api) shift; exec "$py" -m network.api "$@" ;;
+  ui) exec "$py" -m http.server 8766 --bind 127.0.0.1 --directory dashboard ;;
+  *) exec "$py" -m network "$@" ;;
+esac

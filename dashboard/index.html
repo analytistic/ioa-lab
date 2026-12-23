@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>IoA Lab · 智能体互联网</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <button id="panel" title="展开或收起侧栏" aria-label="展开或收起侧栏">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+        >
+          <rect x="1.5" y="2.5" width="17" height="15" rx="2" />
+          <path d="M7 3V17" />
+        </svg></button
+      ><b>IoA Lab</b>
+      <h1>智能体互联网</h1>
+      <span class="grow"></span
+      ><button id="theme" aria-label="切换主题"></button
+      ><span id="status">待启动</span><time id="timer">00:00:00</time
+      ><select id="mode" aria-label="运行模式">
+        <option value="fixture">本地演示</option>
+        <option value="model">模型实验</option></select
+      ><button id="start" class="main" disabled>开始实验</button
+      ><button id="stop" disabled>结束</button>
+    </header>
+    <aside>
+      <nav>
+        <button id="home">概览</button><button id="tasks">任务</button
+        ><button id="feed">消息</button><span class="grow"></span
+        ><button id="back" aria-label="收起面板">×</button>
+      </nav>
+      <div id="intro">
+        <h2>网络概况</h2>
+        <div id="stats"></div>
+        <h2>公共智能体 <small>处理中 / 容量</small></h2>
+        <div id="summary"></div>
+        <h2>用户任务 <small>本轮进度</small></h2>
+        <div id="people"></div>
+      </div>
+      <div id="detail" hidden></div>
+      <div class="foot">
+        <span id="link">正在连接</span
+        ><button id="help" title="使用说明" aria-label="使用说明"></button>
+      </div>
+    </aside>
+    <main>
+      <div id="canvas">
+        <svg id="space"></svg>
+        <div id="nodes"></div>
+      </div>
+      <div class="right toolsbar">
+        <button id="fit" title="适应画布"></button
+        ><button id="plus" title="放大"></button
+        ><button id="minus" title="缩小"></button>
+      </div>
+      <div class="legend">
+        <span>用户</span><span>个人智能体</span><span>机构型</span><span>人格型</span>
+      </div>
+    </main>
+    <dialog>
+      <div id="dialogbody"></div>
+      <button id="close">关闭</button>
+    </dialog>
+    <div id="toast"></div>
+    <script src="app.js"></script>
+  </body>
+</html>

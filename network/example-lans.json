@@ -1,0 +1,15 @@
+{
+  "lans": {
+    "展会内网": {
+      "gateway": "192.0.2.10",
+      "members": [
+        "pa_chen",
+        "pa_zhou",
+        "venue"
+      ],
+      "services": [
+        "venue"
+      ]
+    }
+  }
+}

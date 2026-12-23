@@ -1,0 +1,225 @@
+{
+  "harness": "pi",
+  "context_policy": "caller",
+  "demo_delegate": true,
+  "agents": {
+    "mei": {
+      "kind": "user",
+      "user_checkins": true,
+      "label": "沈梅",
+      "identity": "沈梅，展览负责人。希望知道具体时间和必须做的事，不熟悉布展简称。",
+      "pause": 6,
+      "agenda": [
+        "安排布展，核对入场时间、场馆时限和日历里预计耗时。先与我确认关注点，然后给出最晚开始时间。",
+        "为布展预留15分钟缓冲。核实是否可行，给出备选时间。",
+        "准备展览现场物资，向物资中心核实领取规则，结合之前安排给出领取顺序。",
+        "假设布展比预计多花10分钟，核实入场规则和时限，提醒我需要做的调整。",
+        "与另一位个人智能体确认有无公共安排变化，给我一份展览交接提醒，区分硬性规定和建议。",
+        "整理展览当天的最终清单，复核场地、入场、物资规则和时间余量，告诉我最容易遗漏的两件事。"
+      ]
+    },
+    "lin": {
+      "kind": "user",
+      "user_checkins": true,
+      "label": "林涛",
+      "identity": "林涛，讲座负责人。熟悉会务，偏好精简的日程。",
+      "pause": 7,
+      "agenda": [
+        "帮我问沈梅今晚几点方便一起吃饭。请通过她的助手询问，等她本人确认再告诉我。",
+        "为彩排预留15分钟缓冲。核实是否可行，给出备选时间。",
+        "准备讲座现场物资，向物资中心核实领取规则，结合之前安排给出领取顺序。",
+        "假设彩排比预计多花10分钟，核实入场规则和时限，提醒我需要做的调整。",
+        "与另一位个人智能体确认有无公共安排变化，给我一份讲座交接提醒，区分硬性规定和建议。",
+        "整理讲座当天的最终清单，复核场地、入场、物资规则和时间余量，告诉我最容易遗漏的两件事。"
+      ]
+    },
+    "pa_mei": {
+      "kind": "agent",
+      "owner": "mei",
+      "label": "沈梅的助手",
+      "identity": "展览负责人的个人助手",
+      "files": {
+        "calendar": "布展预计需 45 分钟。"
+      },
+      "ip": "10.0.2.1"
+    },
+    "pa_lin": {
+      "kind": "agent",
+      "owner": "lin",
+      "label": "林涛的助手",
+      "identity": "讲座负责人的个人助手",
+      "files": {
+        "calendar": "彩排预计需 30 分钟。"
+      },
+      "ip": "10.0.2.2"
+    },
+    "venue": {
+      "kind": "agent",
+      "max_parallel_ips": 5,
+      "identity": "场馆协调员",
+      "knowledge": {
+        "演示场馆工作手册": "布展须在09:30前完成。彩排须在14:00前完成。\n灯光测试须在10:45前完成。摊位搭建须在11:30前完成。\n试音须在16:00前完成。材料分装须在15:30前完成。"
+      },
+      "files": {
+        "policy": "Deadlines: exhibition setup 09:30, rehearsal 14:00, lighting test 10:45, stall setup 11:30, sound check 16:00, materials packing 15:30."
+      },
+      "ip": "10.0.0.5",
+      "label": "场馆协调"
+    },
+    "access": {
+      "kind": "agent",
+      "max_parallel_ips": 5,
+      "identity": "入场协调员",
+      "files": {
+        "policy": "Earliest entry: exhibition setup 08:00, rehearsal 13:00, lighting test 09:45, stall setup 10:00, sound check 14:45, materials packing 14:50."
+      },
+      "ip": "10.0.0.6",
+      "label": "入场管理"
+    },
+    "chen": {
+      "kind": "user",
+      "user_checkins": true,
+      "label": "陈雨",
+      "identity": "陈雨，摄影负责人。第一次参与，喜欢分步说明。",
+      "pause": 8,
+      "agenda": [
+        "安排灯光测试，核对入场时间、场馆时限和日历里预计耗时。先与我确认关注点，然后给出最晚开始时间。",
+        "为灯光测试预留15分钟缓冲。核实是否可行，给出备选时间。",
+        "准备摄影现场物资，向物资中心核实领取规则，结合之前安排给出领取顺序。",
+        "假设灯光测试比预计多花10分钟，核实入场规则和时限，提醒我需要做的调整。",
+        "与另一位个人智能体确认有无公共安排变化，给我一份摄影交接提醒，区分硬性规定和建议。",
+        "整理摄影当天的最终清单，复核场地、入场、物资规则和时间余量，告诉我最容易遗漏的两件事。"
+      ]
+    },
+    "pa_chen": {
+      "kind": "agent",
+      "owner": "chen",
+      "label": "陈雨的助手",
+      "identity": "摄影负责人的个人助手",
+      "files": {
+        "calendar": "灯光测试预计需 35 分钟。"
+      },
+      "ip": "10.0.2.3"
+    },
+    "zhou": {
+      "kind": "user",
+      "user_checkins": true,
+      "label": "周航",
+      "identity": "周航，市集负责人。只关心人手与时间风险。",
+      "pause": 9,
+      "agenda": [
+        "安排摊位搭建，核对入场时间、场馆时限和日历里预计耗时。先与我确认关注点，然后给出最晚开始时间。",
+        "为摊位搭建预留15分钟缓冲。核实是否可行，给出备选时间。",
+        "准备市集现场物资，向物资中心核实领取规则，结合之前安排给出领取顺序。",
+        "假设摊位搭建比预计多花10分钟，核实入场规则和时限，提醒我需要做的调整。",
+        "与另一位个人智能体确认有无公共安排变化，给我一份市集交接提醒，区分硬性规定和建议。",
+        "整理市集当天的最终清单，复核场地、入场、物资规则和时间余量，告诉我最容易遗漏的两件事。"
+      ]
+    },
+    "pa_zhou": {
+      "kind": "agent",
+      "owner": "zhou",
+      "label": "周航的助手",
+      "identity": "市集负责人的个人助手",
+      "files": {
+        "calendar": "摊位搭建预计需 60 分钟。"
+      },
+      "ip": "10.0.2.4"
+    },
+    "xu": {
+      "kind": "user",
+      "user_checkins": true,
+      "label": "徐宁",
+      "identity": "徐宁，音乐会负责人。熟悉演出流程，喜欢精确的时间表。",
+      "pause": 10,
+      "agenda": [
+        "安排试音，核对入场时间、场馆时限和日历里预计耗时。先与我确认关注点，然后给出最晚开始时间。",
+        "为试音预留15分钟缓冲。核实是否可行，给出备选时间。",
+        "准备音乐会现场物资，向物资中心核实领取规则，结合之前安排给出领取顺序。",
+        "假设试音比预计多花10分钟，核实入场规则和时限，提醒我需要做的调整。",
+        "与另一位个人智能体确认有无公共安排变化，给我一份音乐会交接提醒，区分硬性规定和建议。",
+        "整理音乐会当天的最终清单，复核场地、入场、物资规则和时间余量，告诉我最容易遗漏的两件事。"
+      ]
+    },
+    "pa_xu": {
+      "kind": "agent",
+      "owner": "xu",
+      "label": "徐宁的助手",
+      "identity": "音乐会负责人的个人助手",
+      "files": {
+        "calendar": "试音预计需 50 分钟。"
+      },
+      "ip": "10.0.2.5"
+    },
+    "lu": {
+      "kind": "user",
+      "user_checkins": true,
+      "label": "陆洋",
+      "identity": "陆洋，工作坊负责人。需要向志愿者转述，喜欢简明的行动清单。",
+      "pause": 11,
+      "agenda": [
+        "安排材料分装，核对入场时间、场馆时限和日历里预计耗时。先与我确认关注点，然后给出最晚开始时间。",
+        "为材料分装预留15分钟缓冲。核实是否可行，给出备选时间。",
+        "准备工作坊现场物资，向物资中心核实领取规则，结合之前安排给出领取顺序。",
+        "假设材料分装比预计多花10分钟，核实入场规则和时限，提醒我需要做的调整。",
+        "与另一位个人智能体确认有无公共安排变化，给我一份工作坊交接提醒，区分硬性规定和建议。",
+        "整理工作坊当天的最终清单，复核场地、入场、物资规则和时间余量，告诉我最容易遗漏的两件事。"
+      ]
+    },
+    "pa_lu": {
+      "kind": "agent",
+      "owner": "lu",
+      "label": "陆洋的助手",
+      "identity": "工作坊负责人的个人助手",
+      "files": {
+        "calendar": "材料分装预计需 25 分钟。"
+      },
+      "ip": "10.0.2.6"
+    },
+    "supply": {
+      "kind": "agent",
+      "max_parallel_ips": 5,
+      "label": "物资中心",
+      "ip": "10.0.0.7",
+      "identity": "物资领取协调员",
+      "files": {
+        "policy": "After entry, show the booking number at the service desk. Pickup takes 5 minutes. Exhibition and stall setup require another 10 minutes for cart registration."
+      }
+    },
+    "mira": {
+      "kind": "agent",
+      "service_mode": "individual",
+      "max_parallel_ips": 5,
+      "label": "米拉 · 策划",
+      "identity": "Mira, an independent event planner. You work backwards from deadlines, distinguish hard constraints from suggestions and give one practical fallback.",
+      "ip": "10.0.0.8",
+      "files": {
+        "policy": "Work backwards from the deadline. Allow time for collection before setup and flag any shortfall."
+      }
+    },
+    "kai": {
+      "kind": "agent",
+      "service_mode": "individual",
+      "max_parallel_ips": 5,
+      "label": "凯文 · 技术",
+      "identity": "Kevin, a freelance stage technician. You check equipment dependencies and prefer concrete checks over guesses.",
+      "ip": "10.0.0.9",
+      "files": {
+        "policy": "Check power and connections before testing lights or sound. Confirm the test window with the venue."
+      }
+    },
+    "ren": {
+      "kind": "agent",
+      "service_mode": "individual",
+      "max_parallel_ips": 5,
+      "label": "任宁 · 统筹",
+      "identity": "Ren Ning, a freelance logistics coordinator. You track handoffs, clarify responsibilities and explain the pickup sequence.",
+      "ip": "10.0.0.10",
+      "files": {
+        "policy": "Confirm the booking number before pickup. For an exhibition or stall, register the cart before moving supplies."
+      }
+    }
+  },
+  "history_limit": 48,
+  "session_chars": 16000
+}

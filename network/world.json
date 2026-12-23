@@ -1,0 +1,64 @@
+{
+  "harness": "pi",
+  "context_policy": "caller",
+  "agents": {
+    "mei": {
+      "kind": "user",
+      "identity": "展览负责人，希望知道具体时间和必须做的事，不熟悉布展简称。",
+      "pause": 20,
+      "agenda": [
+        "安排布展。核实最早入场、完成时限和日历里的预计耗时，请给出最晚开始时间。",
+        "接续之前的布展安排。假如多留15分钟缓冲，跟场馆和入场协调员重新核对能否办到，确认另一位个人助手知道的公共安排。",
+        "准备布展交接提醒。根据此前对话和日历，核对如果推迟10分钟会怎样，区分必须遵守的规定和建议。"
+      ]
+    },
+    "lin": {
+      "kind": "user",
+      "identity": "讲座主持人，熟悉会务，偏好精简的日程。",
+      "pause": 20,
+      "agenda": [
+        "安排讲座彩排。核实最早入场、完成时限和日历里的预计耗时，请给出最晚开始时间。",
+        "接续之前的讲座彩排安排。假如多留15分钟缓冲，跟场馆和入场协调员重新核对能否办到，确认另一位个人助手知道的公共安排。",
+        "准备讲座彩排交接提醒。根据此前对话和日历，核对如果推迟10分钟会怎样，区分必须遵守的规定和建议。"
+      ]
+    },
+    "pa_mei": {
+      "kind": "agent",
+      "owner": "mei",
+      "identity": "展览负责人的个人助手",
+      "files": {
+        "calendar": "布展预计需 45 分钟。"
+      },
+      "ip": "10.0.0.3"
+    },
+    "pa_lin": {
+      "kind": "agent",
+      "owner": "lin",
+      "identity": "讲座主持人的个人助手",
+      "files": {
+        "calendar": "讲座彩排预计需 30 分钟。"
+      },
+      "ip": "10.0.0.4"
+    },
+    "venue": {
+      "kind": "agent",
+      "max_parallel_ips": 5,
+      "identity": "场馆协调员",
+      "files": {
+        "policy": "Finish exhibition setup by 09:30 and lecture rehearsal by 14:00."
+      },
+      "ip": "10.0.0.5"
+    },
+    "access": {
+      "kind": "agent",
+      "max_parallel_ips": 5,
+      "identity": "入场协调员",
+      "files": {
+        "policy": "Exhibition staff can enter at 08:00 and lecture staff at 13:00."
+      },
+      "ip": "10.0.0.6"
+    }
+  },
+  "history_limit": 48,
+  "session_chars": 16000
+}
