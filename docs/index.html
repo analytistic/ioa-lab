@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="在浏览器里跟随一条消息，了解个人助手、公共智能体和社区怎样协作。IoA Lab 可在本机运行，支持 A2A、独立工作空间与可视化控制台。">
+  <meta name="referrer" content="no-referrer">
+  <title>IoA Lab · Internet of Agents</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="topology.js"></script>
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap row">
+      <a href="./" class="brand"><img src="mark.svg" width="34" height="34" alt="">IoA Lab</a>
+      <nav aria-label="主导航">
+        <a class="desktop" href="#explore">网络演示</a>
+        <a href="#start">本地运行</a>
+        <a class="desktop" href="https://github.com/analytistic/ioa-lab/tree/main/network#readme">文档 ↗</a>
+        <a class="git" href="https://github.com/analytistic/ioa-lab">GitHub <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="stage" id="explore" aria-label="交互网络演示">
+      <div class="wrap hero">
+        <div class="panel">
+          <div class="intro">
+            <div class="eyebrow"><span class="signal"></span> IoA Lab <i></i> 交互演示</div>
+            <h1>Internet of<br><span>Agents</span></h1>
+            <p>在本机搭建智能体互联网。从一条用户委托出发，看个人助手如何找到伙伴、核对信息，再带回答案。</p>
+          </div>
+          <div class="console">
+            <div id="story">
+              <div id="scenes" role="group" aria-label="选择演示场景"></div>
+              <div class="message">
+                <div class="from row"><span id="sender"></span><span class="arrow">→</span><span id="receiver"></span><small id="counter"></small></div>
+                <p id="words"></p>
+              </div>
+              <div id="steps" role="group" aria-label="跳至某条消息"></div>
+              <div class="transport row">
+                <button id="play" class="primary" aria-label="暂停"></button>
+                <button id="prev" aria-label="上一条" title="上一条"><svg viewBox="0 0 24 24"><path d="M7 5V19M18 5 10 12 18 19"/></svg></button>
+                <button id="next" aria-label="下一条" title="下一条"><svg viewBox="0 0 24 24"><path d="M17 5V19M6 5 14 12 6 19"/></svg></button>
+                <button id="transcript">完整对话 <span>↗</span></button>
+              </div>
+            </div>
+            <div id="profile" hidden>
+              <div class="row"><span id="role"></span><button id="back">返回演示 ×</button></div>
+              <h2 id="name"></h2><p id="description"></p><div id="peers"></div>
+            </div>
+            <noscript>交互演示需要启用 JavaScript。你也可以直接查看下方的本地运行步骤。</noscript>
+          </div>
+        </div>
+        <div class="visual">
+          <div class="map">
+            <svg id="graph" viewBox="0 0 760 628" role="group" aria-label="网络拓扑，点选节点可以检查联系关系">
+              <defs>
+                <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="currentColor" opacity=".14"/></pattern>
+                <radialGradient id="glow"><stop stop-color="#1c665f" stop-opacity=".22"/><stop offset="1" stop-color="#183548" stop-opacity="0"/></radialGradient>
+              </defs>
+              <rect width="760" height="628" fill="url(#glow)"/>
+              <rect width="760" height="628" fill="url(#dots)"/>
+              <g class="orbits"><ellipse cx="380" cy="314" rx="335" ry="270"/><ellipse cx="380" cy="314" rx="276" ry="214"/></g>
+              <g id="wires"></g><g id="routes"></g><g id="nodes"></g><g id="labels"></g>
+              <g id="packet" aria-hidden="true"><circle r="12" opacity=".16"/><circle r="7" opacity=".4"/><circle r="3.6" fill="white"/></g>
+            </svg>
+            <div class="coord tl" aria-hidden="true">+ &nbsp; 64 NODES</div>
+            <div class="coord tr" aria-hidden="true">+</div>
+            <div class="coord bl" aria-hidden="true">+</div>
+            <div class="coord br" aria-hidden="true">点选节点 &nbsp; +</div>
+            <div id="tip" hidden></div>
+          </div>
+          <div class="legend" aria-label="图例">
+            <span><i class="user"></i>用户</span><span><i class="personal"></i>个人助手</span>
+            <span><i class="organization"></i>机构智能体</span><span><i class="individual"></i>独立智能体</span><span><b>✦</b>社区</span>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="start" class="wrap">
+      <div class="guide">
+        <div>
+          <div class="eyebrow">QUICK START</div>
+          <h2>在本机运行 IoA Lab</h2>
+          <p>使用 macOS 或 Linux 和 Python 3.12。离线演示无需模型密钥，打开控制台后选择「本地演示」，点击「开始实验」。</p>
+          <p>网页上的三段演示使用示例消息。运行完整平台后，你可以更换模型、检查队列、暂停节点或回放任务轨迹。</p>
+          <a href="http://127.0.0.1:8766/" target="_blank" rel="noopener">启动后打开本地控制台 ↗</a>
+        </div>
+        <div class="commands">
+          <div class="row"><span>终端一 &nbsp; / &nbsp; 安装并启动后端</span><button data-copy="api">复制</button></div>
+          <pre id="api">git clone https://github.com/analytistic/ioa-lab.git
+cd ioa-lab
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+./ioa api</pre>
+          <div class="row"><span>终端二 &nbsp; / &nbsp; 从同一父目录启动前端</span><button data-copy="ui">复制</button></div>
+          <pre id="ui">cd ioa-lab
+./ioa ui</pre>
+        </div>
+      </div>
+      <div class="links">
+        <a href="https://github.com/analytistic/ioa-lab/blob/main/network/README.md"><b>网络与 A2A ↗</b>查看节点如何发现彼此、发送请求和延续会话。</a>
+        <a href="https://github.com/analytistic/ioa-lab/blob/main/dashboard/README.md"><b>可视化控制台 ↗</b>跟踪消息，检查并发与队列，管理实验。</a>
+        <a href="https://github.com/analytistic/ioa-lab#接入模型可选"><b>接入自己的模型 ↗</b>在本机配置模型、工具和 Docker 工作空间。</a>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap row"><span>IoA Lab &nbsp; / &nbsp; Internet of Agents</span><a href="#explore">回到网络 ↑</a></div></footer>
+  <dialog id="dialog" aria-labelledby="title">
+    <div class="row"><h2 id="title">完整对话</h2><button id="close" aria-label="关闭">×</button></div>
+    <p>以下为演示脚本，点选消息可回到对应的网络路径。</p>
+    <ol id="messages"></ol>
+  </dialog>
+</body></html>
