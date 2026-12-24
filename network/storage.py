@@ -2,10 +2,17 @@
 
 import fcntl
 import json
+import random
 import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
+
+from transport import RateLimited
+
+
+class WorldBusy(RuntimeError):
+    """Another runner holds the database lock."""
 
 
 def dumps(x):
@@ -13,6 +20,11 @@ def dumps(x):
 
 
 def connect(stack, path, create):
+    if path is None:
+        db = stack.enter_context(closing(sqlite3.connect(":memory:")))
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA temp_store=MEMORY")
+        return db
     path.parent.mkdir(parents=True, exist_ok=True)
     if create:
         path.touch(mode=0o600, exist_ok=False)
@@ -22,8 +34,11 @@ def connect(stack, path, create):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError as exc:
-        raise RuntimeError("This world already has a runner") from exc
+        raise WorldBusy("This world already has a runner") from exc
     db = stack.enter_context(closing(sqlite3.connect(path)))
+    # Allow read-only history queries alongside the runner; retain durable commits.
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=FULL")
     db.row_factory = sqlite3.Row
     return db
 
@@ -67,18 +82,29 @@ def snapshot(db, path):
         db.backup(dst)
 
 
+def backoff(db, msg, err):
+    prev = db.execute("SELECT attempts FROM failures WHERE msg=?", (msg,)).fetchone()
+    n = prev[0] + 1 if prev else 1
+    base = min(300, 2 ** min(n, 9))
+    # Positive jitter never shortens a provider-requested minimum.
+    delay = max(base, getattr(err, "retry_after", None) or 0) + random.uniform(
+        0, min(5, base * 0.2)
+    )
+    return n, delay
+
+
 def record_failure(db, msg, err):
     with db:
-        prev = db.execute(
-            "SELECT attempts FROM failures WHERE msg=?", (msg,)
-        ).fetchone()
-        n = prev[0] + 1 if prev else 1
+        n, delay = backoff(db, msg, err)
+        retry = time.time() + delay
+        if isinstance(err, RateLimited) and hasattr(err, "cooldown_until"):
+            retry = err.cooldown_until
         db.execute(
             "INSERT OR REPLACE INTO failures VALUES(?,?,?,?)",
             (
                 msg,
                 n,
-                time.time() + min(300, 2 ** min(n, 9)),
+                retry,
                 type(err).__name__,
             ),
         )

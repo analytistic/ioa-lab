@@ -1,0 +1,54 @@
+nav { gap: 3px; padding-inline: 8px; }
+nav button { padding-inline: 6px; }
+#phaseKey b { font-weight: 500; font-variant-numeric: tabular-nums; color:var(--text); }
+#phaseKey span { gap: 4px; }
+#inspection { overflow-y:auto; flex:1; padding: 12px 15px 18px; scrollbar-width: thin; font-size:12px; }
+#inspection h3, #modelDialog h3 { font-size:12px; margin: 18px 0 6px; font-weight:550; }
+.inspectControls,.metric,.historyFilters,.eventLine summary div { display:flex; align-items:center; gap:6px; }
+.inspectControls { margin: 0 0 10px; }
+#inspection button:not(.historyTask),.subButton,#modelDialog button:not(.main) {
+  font-size:12px; border:1px solid var(--line); color:var(--text); background:color-mix(in srgb,var(--text) 5%,transparent);
+}
+#inspection button.selected, #inspection button:hover:not(:disabled),button.subButton:hover {
+  background:color-mix(in srgb,var(--blue) 10%,transparent); color:var(--blue);
+}
+.historyFilters { flex-wrap:wrap; }
+.historyFilters select,.historyFilters input,#modelId {
+  min-width:0; width:auto; flex:1; border:1px solid var(--line); padding-inline:5px;
+  height:30px; font-size:12px; background-color:var(--rail); color:var(--text);
+}
+.historyFilters select[data-field=owner] { flex-basis:100%; }
+.historyFilters:has(input) select { flex-basis:40%; }
+#historyRows { margin-top: 12px; }
+#historyRows .inspectControls { margin-top:12px; }
+.eventLine,.traceHeading,.historyTask { border-top:1px solid var(--line); }
+.eventLine summary, .historyTask { padding:10px 1px; display:flex; flex-direction:column; align-items:stretch; gap:3px; cursor:pointer; }
+.historyTask { height:auto; color:var(--text); width:100%; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+#inspection small,.reportHint { font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
+.eventLine summary:hover,.eventLine[open] summary,.historyTask:hover { color:var(--blue); }
+.eventLine summary small:last-child { margin-left:auto; }
+.eventLine summary > small:last-child { margin-left:0; }
+.eventLine summary b { color:var(--phase); font-weight:500; }
+.eventLine summary p { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-size:12px; margin:0; line-height:1.5; }
+.eventBody { border-left:2px solid var(--line); padding:0 0 0 9px; margin: 0 0 14px; }
+.eventBody pre { white-space:pre-wrap; overflow-wrap:anywhere; margin:3px 0 8px; font:inherit; line-height:1.65; }
+.traceHeading { padding-top:10px; }
+.traceHeading p { margin:4px 0 10px; }
+.metric, .latency { padding:5px 0; justify-content:space-between; color:var(--muted); }
+.metric b,.latency b { font-weight:500; color:var(--text); font-variant-numeric:tabular-nums; }
+.metric > * { overflow-wrap:anywhere; }
+.latency { display:grid; grid-template-columns:1.3fr 1fr 1fr; font-size:11px; text-align:right; }
+.latency :first-child { text-align:left; }
+#modelDialog { width:345px; }
+#modelDialog h3 { margin-top:0; font-size:14px; }
+#modelDialog .inspectControls { justify-content:flex-end; margin:0; }
+#modelId { width:100%; height:35px; padding:0 9px; }
+#modelError { color:var(--error-tone); font-size:12px; }
+#nodeModel { max-width:72%; overflow:hidden; text-overflow:ellipsis; display:block; }
+#detail .subButton { margin-right:5px; }
+#historyRows .subButton { max-width:100%; white-space:normal; height:auto; min-height:28px; overflow-wrap:anywhere; }
+@media (max-width:950px) { nav button { padding-inline:5px; } }
+@media (min-width:651px) and (max-width:1040px) {
+  #phaseKey { gap:8px; font-size:10px; }
+  main:has(#rateDock:not([hidden])) .legend { gap:8px; font-size:10px; }
+}

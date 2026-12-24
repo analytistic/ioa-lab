@@ -85,7 +85,7 @@ def automatic(db, event, original, context):
         first = original["id"]
     else:
         first = db.execute(
-            "SELECT min(id) FROM inbox WHERE task=? AND dst=? AND channel='main' AND kind='dialogue'",
+            "SELECT min(id) FROM inbox WHERE task=? AND dst=? AND channel='main' AND kind IN ('dialogue','initiative')",
             (event["task"], actor),
         ).fetchone()[0]
     if first is None:

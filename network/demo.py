@@ -19,8 +19,15 @@ def progress(db, message, own):
     return result
 
 
-def fixture_driver(config):
-    """Deterministic protocol test for world.json, never used as scientific data."""
+def fixture_driver(config, *, world=None):
+    """Choose a deterministic script only for offline runs."""
+    if config.get("demo_script") == "display_and_travel":
+        from . import console_demo
+
+        async def dashboard_turn(view):
+            return await console_demo.turn(view, agents=config["agents"], world=world)
+
+        return dashboard_turn
 
     async def turn(v):
         await asyncio.sleep(0)
@@ -206,7 +213,7 @@ def fixture_driver(config):
 
 
 def demo_schedule(owner, history, revision):
-    # Fixed facts from console.json. No model or private user goal is read here.
+    # Fixed facts from venue_example.json. No model or private user goal is read here.
     topic, entry, end, duration = {
         "mei": ("布展", "08:00", "09:30", 45),
         "lin": ("彩排", "13:00", "14:00", 30),

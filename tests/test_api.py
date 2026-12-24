@@ -12,7 +12,7 @@ class ControlTest(unittest.IsolatedAsyncioTestCase):
         from network.demo import fixture_driver
 
         with tempfile.TemporaryDirectory() as folder:
-            config = json.loads(Path("network/console.json").read_text())
+            config = json.loads(Path("network/venue_example.json").read_text())
             for n, a in config["agents"].items():
                 if a["kind"] == "user":
                     a["agenda"] = a["agenda"][:1] if n == "chen" else []
@@ -47,7 +47,7 @@ class ControlTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_controls(self):
         with tempfile.TemporaryDirectory() as folder:
-            c = Controller(folder, json.loads(Path("network/console.json").read_text()))
+            c = Controller(folder, json.loads(Path("network/venue_example.json").read_text()))
             self.addCleanup(lambda: [w.close() for w in c.worlds.values()])
             c.control(dict(op="pause", node="mei", value=True))
             c.control(dict(op="pause", node="venue", value=True))

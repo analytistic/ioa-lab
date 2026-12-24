@@ -19,7 +19,7 @@ from .world import World
 
 
 def scenario():
-    config = json.loads(Path(__file__).with_name("console.json").read_text())
+    config = json.loads(Path(__file__).with_name("venue_example.json").read_text())
     agents = {
         n: a
         for n, a in config["agents"].items()

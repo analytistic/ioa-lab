@@ -1,6 +1,8 @@
 const $ = (s) => document.getElementById(s),
   API = "http://127.0.0.1:18765";
 const icons = {
+  check: "M4 12l5 5 11-11",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   play: "M6 3 21 12 6 21Z",
   pause: "M8 5V19M16 5V19",
   stop: "M5 5H19V19H5Z",
@@ -50,7 +52,7 @@ let state,
   by = {},
   cursor = -1,
   events = [],
-  selected = "mei",
+  selected = "",
   tab = "home",
   last = "",
   sync = Promise.resolve(),
@@ -70,25 +72,18 @@ $("close").onclick = () => document.querySelector("dialog").close();
 $("help").innerHTML = icon("help", 19);
 $("help").onclick = () =>
   modal(
-    "<h3>控制网络</h3><p>本地演示使用固定动作，模型实验会持续调用模型。两种模式分别保存记录。结束后可接着运行，关闭网页不会结束实验。</p><p>点击用户查看任务，点击其他节点查看消息和调整容量。暂停后仍可收信，已接手的工作会做完。公共智能体的每格代表一个可服务的 IP，减容不会中断已有请求。</p><p>每批 6 项任务，完成后自动循环。消息流只显示节点间的通信。</p>",
+    "<h3>控制网络</h3><p>本地演示使用固定动作，进度只在内存中保留，后端重启后清空。点击顶部下拉菜单可新建模型实验，或按 ID 选择已有记录。新建后点击开始才会调用模型，已有实验会从上次进度继续。</p><p>429 图表上方的蓝色「实测 RPM」显示近 60 秒发起的模型请求数，包含重试和未返回的请求。右侧旋钮调节所有节点共用的 RPM 上限。调低上限后，可能需等过去 60 秒内的请求数降下来。图中每个红点对应模型接口的一次 HTTP 429 限流，蓝虚线记录调速。悬停、点按或使用方向键可查看详情。关闭网页不会结束实验。</p><p>纯蓝色「推理中」表示正在调用模型，蓝色斜纹「等 RPM」表示等待全局放行，绿色「工具」表示正在执行工具。每格代表一路并发，灰色表示空闲。个人助手和独立智能体最左边单独的一格用于主人任务或自主研究，其余格子用于外部请求。点击节点可查看各路状态和持续时间。</p><p>点击用户查看任务，点击其他节点查看消息和调整容量。暂停后仍可收信，已接手的工作会做完。公共智能体的每格代表一个可服务的 IP，减容不会中断已有请求。</p><p>事件页可回看任务轨迹。报告页统计运行情况。在顶栏「模型配置」管理可用模型、接口和推理设置，点击节点模型可单独切换。修改从下次放行生效，已发出的请求不受影响。</p><p>点击图中的「社区」打开帖子。粉色虚线上的光点朝社区移动表示智能体发起操作，反向移动表示社区返回了内容。悬停社区可查看所有能访问它的智能体，较亮的线表示近期互动。在「社区」里可查看帖子、关注关系以及哪些智能体通过工具拿到了某篇帖子。你查看的内容不会计入智能体的记录。</p><p>每位用户只执行一遍清单。全部用户完成后，独立智能体做完手头的研究，实验自动结束。点击青绿色节点可看当前课题和最近报告。暂停用户不会停止独立研究。淡线表示助手通讯录中的联系人，展开个人助手详情中的通讯录可查看初始与新增联系人。亮线表示最近 150 条消息里发生过的智能体通信。消息流只显示节点间的通信。</p>",
   );
 $("start").innerHTML = icon("play", 14) + "开始实验";
 $("stop").innerHTML = icon("stop", 14) + "结束";
 $("start").onclick = () => {
   if (state.mode === "model" && !state.ready) {
-    modal(
-      "<h3>请先配置模型</h3>在后端设置 IOA_BASE_URL、IOA_MODEL 和 IOA_API_KEY，并安装对应适配器。重启后端后再开始实验。",
-    );
-  } else update({ op: "start" });
+    showProfiles();
+  } else { flushRate(); update({ op: "start" }); }
 };
 $("stop").onclick = () => update({ op: "stop" });
-$("mode").onchange = (e) => update({ op: "mode", mode: e.target.value });
-function progress(n) {
-  let l = n.agenda.length;
-  return [
-    Math.floor(Math.max(0, n.done - (n.current ? 0 : 1)) / l) + 1,
-    n.done % l === 0 && n.done && !n.current ? l : n.done % l,
-  ];
+function agendaDone(n) {
+  return !!n.agenda && !n.current && n.done >= n.agenda.length;
 }
 const $aside = document.querySelector("aside");
 let frozen = [];
@@ -98,14 +93,74 @@ let coords = {},
   drag,
   filter = "";
 const canvas = $("canvas");
+function roleClass(node) {
+  return node.service_mode === "individual" ? "public individual" : node.role;
+}
+function messageLabel(id) {
+  const node = by[id];
+  return node ? `<span class="${roleClass(node)}">${esc(node.label)}</span>` : esc(id);
+}
 function build() {
+  const services = state.nodes.filter(n => n.role === "public");
+  const individual = services.some(n => n.service_mode === "individual");
+  $("individualKey").hidden = !individual;
+  $("individualKey").textContent = services.some(n => n.initiative) ? "公共 · 独立" : "公共 · 人格型";
+  $("orgKey").hidden = !services.some(n => n.service_mode === "organization");
+  $("orgKey").textContent = individual ? "公共 · 机构" : "公共智能体";
   $("nodes").innerHTML = state.nodes
     .map(
       (n) =>
-        `<button class="node ${n.role}" id="n-${n.id}" data-node="${n.id}"><span class="caption">${esc(n.label)}<span class="meta"></span></span></button>`,
+        `<button class="node ${roleClass(n)}" id="n-${n.id}" data-node="${n.id}"><span class="caption"><span class="nodeName">${esc(n.label)}</span><span class="slots"></span></span></button>`,
     )
     .join("");
   draw();
+}
+// A user and their assistant occupy one row. Public agents share the central grid.
+function drawLarge(users, helpers, services, w, h) {
+  const leftCount = Math.ceil(users.length / 2);
+  const phone = w < 610;
+  const top = w <= 650 ? 32 : 23;
+  const span = h - top - 49;
+  const step = span / leftCount;
+  const center = top + span / 2;
+  const side = phone ? Math.min(0.21 * w, 89) : Math.min(0.215 * w, 217);
+  const outer = phone ? 19 : Math.min(side * 0.48, 78);
+  const gridWidth = w - 2 * side;
+  const cols = Math.ceil(Math.sqrt(services.length));
+  const rows = Math.ceil(services.length / cols);
+  const dx = gridWidth / cols;
+  const middle = state.social != null && rows % 2 === 0;
+  const gap = middle ? Math.min(46, span * 0.09) : 0;
+  const dy = Math.min((span - gap) / (rows + 0.6), dx * 1.65, 150);
+  const scale = Math.min(1.15, step / 49, dx / 85) * Math.sqrt(zoom);
+  canvas.classList.toggle("tight", step * zoom < 42 || phone);
+  canvas.classList.toggle("mini", dx * zoom < 63 || dy * zoom < 57);
+  canvas.style.setProperty("--slot-width", Math.max(27, Math.min(dx * zoom - 10, 53)) + "px");
+  function place(n, x, y, size) {
+    const node = $("n-" + n.id);
+    const px = w / 2 + pan[0] + (x - w / 2) * zoom;
+    const py = center + pan[1] + (y - center) * zoom;
+    coords[n.id] = { x: px, y: py };
+    node.toggleAttribute("data-west", x < w / 2);
+    node.style.cssText = `left:${px}px;top:${py}px;--d:${Math.max(9, size * scale)}px`;
+  }
+  const assistants = new Map(helpers.map(n => [n.owner, n]));
+  users.forEach((user, i) => {
+    const west = i < leftCount;
+    const y = top + (i % leftCount + 0.5) * step - 6;
+    const inset = side - (phone ? 17 : Math.min(37, side * 0.23));
+    place(user, west ? outer : w - outer, y, 12);
+    place(assistants.get(user.id), west ? inset : w - inset, y, 16);
+  });
+  const sorted = [...services].sort((a,b) => Number(!!a.initiative) - Number(!!b.initiative));
+  sorted.forEach((service,i) => {
+    const row = Math.floor(i / cols);
+    const count = Math.min(cols, services.length - row * cols);
+    const x = w / 2 + (i % cols - (count - 1) / 2) * dx;
+    const offset = row - (rows - 1) / 2;
+    place(service, x, center + offset * dy + Math.sign(offset) * gap / 2 - 10, 21);
+  });
+  positionCommunity(w / 2 + pan[0], middle ? center + pan[1] + 4 * zoom : 25, middle && (dy + gap) * zoom >= 115);
 }
 function draw() {
   if (!state) return;
@@ -121,18 +176,33 @@ function draw() {
   const users = state.nodes.filter((n) => n.agenda),
     helpers = state.nodes.filter((n) => n.role === "personal"),
     publics = state.nodes.filter((n) => n.role === "public");
+  canvas.classList.toggle("large", users.length > 6);
+  if (users.length > 6) {
+    drawLarge(users, helpers, publics, w, h);
+    return resetEdges();
+  }
+  const compactPairs = users.length === 4 && w < 590;
   function put(n, u, v, d) {
     const x = cx + rx * u,
       y = cy + ry * v,
       el = $("n-" + n.id);
     coords[n.id] = { x, y };
-    el.toggleAttribute("data-above", n.role === "user" && v < -0.45);
-    el.toggleAttribute("data-side", n.role === "personal" && v > 0.35);
+    el.toggleAttribute("data-above", v < -0.45 && (n.role === "user" || (compactPairs && n.role === "personal")));
+    el.toggleAttribute("data-side", n.role === "personal" && !compactPairs && v > 0.35);
     el.toggleAttribute("data-west", u < 0);
     el.style.cssText = `left:${x}px;top:${y}px;--d:${d * scale}px`;
   }
   const narrow = w < 510;
-  const pairs = [
+  const pairs = users.length === 4 ? [
+    [-0.78, -0.73, -0.51, -0.50],
+    [0.78, -0.73, 0.51, -0.50],
+    [-0.78, 0.76, -0.51, 0.50],
+    [0.78, 0.76, 0.51, 0.50],
+  ] : users.length === 3 ? [
+    [-0.78, -0.66, -0.50, -0.40],
+    [0.78, -0.66, 0.50, -0.40],
+    [0, 0.88, 0, 0.54],
+  ] : [
     [-0.59, -0.77, -0.39, -0.54],
     [0.5, -0.8, 0.31, -0.59],
     [0.99, -0.14, 0.67, 0.005],
@@ -142,7 +212,15 @@ function draw() {
   ];
   users.forEach((n, i) => {
     let [x, y, u, v] = pairs[i];
-    if (narrow) {
+    if (compactPairs) {
+      // Keep each pair in its own half and leave the middle free for services.
+      const side = Math.sign(x);
+      const outer = (w * 0.375) / (w * 0.5 - 47);
+      put(n, side * outer, y < 0 ? -0.68 : 0.79, 14);
+      put(helpers.find(p => p.owner === n.id), side * outer / 3, y < 0 ? -0.60 : 0.735, 18);
+      return;
+    }
+    if (narrow && users.length !== 3 && users.length !== 4) {
       x = Math.sign(x) * (i === 2 || i === 5 ? 1 : 0.76);
       u = Math.sign(u) * (i === 2 || i === 5 ? 0.48 : 0.4);
       if (i === 2 || i === 5) v = y - 0.23;
@@ -158,7 +236,24 @@ function draw() {
       18,
     );
   });
-  if (publics.length === 3) {
+  const independent = publics.filter(n => n.initiative);
+  const agencies = publics.filter(n => !n.initiative);
+  if (independent.length === 3 && agencies.length === 4) {
+    const gap = Math.max(0.37, Math.min(0.82, 112 / rx));
+    const offset = Math.max(0.29, Math.min(0.38, 94 / ry));
+    agencies.forEach((n, i) =>
+      put(n, (i % 2 ? 1 : -1) * gap * 0.52, (i < 2 ? -offset : offset) - 0.05, 22)
+    );
+    independent.forEach((n, i) => put(n, (i - 1) * gap, -0.05, 21));
+  } else if (publics.length === 2) {
+    const offset = Math.max(0.2, Math.min(0.6, 62 / rx));
+    put(publics[0], -offset, 0.02, 23);
+    put(publics[1], offset, 0.02, 23);
+  } else if (publics.length === 4) {
+    const dx = Math.max(0.21, Math.min(0.54, 65 / rx));
+    const dy = Math.max(0.18, Math.min(0.25, 46 / ry));
+    publics.forEach((n, i) => put(n, i % 2 ? dx : -dx, (i < 2 ? -dy : dy) - 0.04, 23));
+  } else if (publics.length === 3) {
     put(publics[0], -0.02, -0.32, 24);
     put(publics[1], narrow ? 0.31 : 0.237, 0.14, 24);
     put(publics[2], narrow ? -0.31 : -0.216, 0.155, 24);
@@ -173,15 +268,36 @@ function draw() {
       put(n, x, y, n.service_mode === "individual" ? 20 : 23);
     });
   }
-  let links = "";
-  for (let p of helpers) {
-    links += `<path data-pair="${p.owner} ${p.id}" d="${route(p.owner, p.id)}" class="pair-link"/>`;
-    for (let n of publics) {
-      if (p.contacts && !p.contacts.includes(n.id)) continue;
-      links += `<path data-pair="${p.id} ${n.id}" d="${route(p.id, n.id)}" class="service-link"/>`;
+  positionCommunity(w / 2, 24, false);
+  resetEdges();
+}
+function resetEdges() {
+  $("space").innerHTML = '<g id="edges" fill="none"></g><g id="communityLinks" fill="none"></g><g id="flights"></g>';
+  drawLinks();
+  drawCommunityLinks();
+}
+function drawLinks() {
+  const edges = new Map();
+  function connect(a, b, style) {
+    if (!coords[a] || !coords[b]) return;
+    const key = [a, b].sort().join(" ");
+    edges.set(key, `<path data-pair="${key}" d="${route(a, b)}" class="${style}"/>`);
+  }
+  for (const node of state.nodes) {
+    if (node.role !== "personal") continue;
+    connect(node.owner, node.id, "pair-link");
+    for (const id of node.contacts) {
+      if (by[id]?.role === "public" || node.initial_contacts)
+        connect(node.id, id, "service-link possible");
     }
   }
-  $("space").innerHTML = `<g fill="none">${links}</g><g id="flights"></g>`;
+  for (const event of events) {
+    if (event.kind === "request" || event.kind === "reply")
+      connect(event.src, event.dst, "service-link used");
+  }
+  $("edges").innerHTML = [...edges.values()].join("");
+  const focus = $("nodes").querySelector("button:hover,button:focus-visible");
+  if (focus) illuminate(focus.dataset.node);
 }
 function route(a, b) {
   const p = coords[a],
@@ -192,20 +308,23 @@ function animate(e) {
   if (!coords[e.src] || !coords[e.dst]) return;
   let g = document.createElementNS("http://www.w3.org/2000/svg", "g"),
     path = route(e.src, e.dst);
-  let color = `var(--${by[e.src].service_mode === "individual" ? "individual" : by[e.src].role}-tone)`;
+  g.setAttribute("class", roleClass(by[e.src]));
+  const color = "var(--tone)";
   g.innerHTML = `<path d="${path}" stroke="${color}" fill="none" stroke-width="1.4" opacity=".82"/><g><circle r="9" fill="${color}" opacity=".12"/><circle r="5" fill="${color}" opacity=".85"/><circle r="2" fill="white"/><animateMotion begin="indefinite" dur="1.05s" path="${path}" fill="freeze"/></g>`;
   $("flights").append(g);
   g.querySelector("animateMotion").beginElement();
   setTimeout(() => g.remove(), 1080);
 }
 function illuminate(id) {
+  for (const line of $("communityLinks").children)
+    line.classList.toggle("lit", line.dataset.actor === id);
   for (let line of $("space").querySelectorAll("[data-pair]")) {
     line.style.opacity = id
       ? line.dataset.pair.split(" ").includes(id)
         ? ".88"
         : line.classList.contains("pair-link")
           ? ".38"
-          : ".18"
+          : canvas.classList.contains("large") ? ".025" : ".18"
       : "";
   }
 }
@@ -214,6 +333,8 @@ $("nodes").onpointerover = (e) =>
 $("nodes").onpointerout = (e) => {
   if (!e.relatedTarget?.closest?.("button")) illuminate(null);
 };
+$("nodes").onfocusin = e => illuminate(e.target.dataset.node);
+$("nodes").onfocusout = () => illuminate(null);
 new ResizeObserver(draw).observe(canvas);
 canvas.onpointerdown = (e) => {
   if (e.target.closest("button")) return;
@@ -242,22 +363,26 @@ for (let [id, k] of [
     draw();
   };
 }
-function openView(t, node = "") {
+function openView(t, node = "", options = {}) {
   tab = t;
   filter = node;
   follow = true;
   last = "";
   setPanel(true);
   $("intro").hidden = t !== "home";
-  $("detail").hidden = t === "home";
+  $("detail").hidden = t === "home" || t === "community" || isInspect();
+  showCommunity();
+  initInspection(options);
   $("detail").scrollTop = 0;
   if (state) render();
 }
-for (const t of ["home", "tasks", "feed"]) {
+const tabs=["home", "tasks", "feed", "community", "history", "statistics"];
+for (const t of tabs) {
   $(t).onclick = () => openView(t);
 }
 function setPanel(show) {
   $aside.hidden = !show;
+  $("communityHub").setAttribute("aria-expanded", String(tab==="community" && show));
   document.body.classList.toggle("closed", !show);
 }
 $("panel").onclick = () => setPanel($aside.hidden);
@@ -285,7 +410,7 @@ canvas.addEventListener(
 );
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") setPanel(false);
+  if (e.key === "Escape" && !document.querySelector("dialog[open]")) setPanel(false);
 });
 $("nodes").onclick = (e) => {
   let id = e.target.closest("button")?.dataset.node;
@@ -295,25 +420,53 @@ $("nodes").onclick = (e) => {
     openView("tasks");
   } else openView("feed", id);
 };
+function contactBook(n) {
+  const saved = new Set(n.initial_contacts);
+  const peers = [...n.contacts].sort((a,b)=>Number(saved.has(a))-Number(saved.has(b)));
+  const rows = peers.map(id=>{
+    const agent = by[id];
+    const role = agent.role==="personal" ? "个人" : agent.service_mode==="individual" ? "独立" : "机构";
+    return `<button class="${roleClass(agent)}" data-peer="${esc(id)}" title="@${esc(id)}">
+      ${esc(agent.label)}<span class="grow"></span>${saved.has(id) ? "" : "<small>新增</small>"}<span>${role}</span></button>`;
+  }).join("");
+  return `<details id="savedPeers"><summary>通讯录 · ${peers.length} 个智能体<span>等待转交回复 ${n.delegating}</span></summary>
+    ${rows || '<p class="note">暂无联系人</p>'}</details>`;
+}
 function details() {
   if (tab === "home") return;
+  if (tab === "community") return refreshCommunity();
+  if (isInspect()) return refreshHistory();
   let n = tab === "tasks" ? by[selected] : by[filter];
 
   const d = $("detail");
+
   let sig = [
     tab,
     n?.id,
     n?.paused,
+    state.models?.[n?.id],
     n?.done,
     n?.capacity,
+    n?.contacts?.join(","),
     n?.active,
     n?.queue,
+    JSON.stringify(n?.activity, (k, v) => k === "seconds" ? undefined : v),
+    JSON.stringify(n?.last_tool),
     n?.current,
-    n?.failed,n?.awaiting_owner,n?.remote_active,
+    state.status, JSON.stringify(n?.retries), n?.awaiting_owner, n?.remote_active,
+    n?.initiative?.current, n?.initiative?.done,
     tab === "feed" && follow ? cursor : 0,
     follow,
   ].join("|");
-  if (last === sig) return;
+  if (last === sig) {
+    // Keep the controls, scroll position and text selection intact as time passes.
+    d.querySelectorAll(".activityRow:not(.recentTool)").forEach((row, i) => {
+      const a = n.activity[i];
+      row.querySelector("time").textContent = a.seconds + "s";
+      row.title = activityTitle(n, a);
+    });
+    return;
+  }
   last = sig;
   let top = d.scrollTop,
     html = "";
@@ -329,22 +482,48 @@ function details() {
       .join("") +
     "</select>";
   if (n) {
-    html += `<div class="tools"><button id="toggle">${icon(n.paused ? "play" : "pause", 13)}${n.paused ? "恢复" : "暂停"}</button>${n.failed ? "重试中" : n.paused ? "已暂停" : n.active ? "处理中 " + n.active : "空闲"} · 排队 ${n.queue}</div>`;
+    html += `<div class="tools"><button id="toggle">${icon(n.paused ? "play" : "pause", 13)}${n.paused ? "恢复" : "暂停"}</button>${n.paused ? "已暂停" : n.active ? "处理中 " + n.active : agendaDone(n) ? "清单已结束" : state.status === "idle" ? "未运行" : n.failed ? "待重试" : "空闲"} · 排队 ${n.queue}</div>`;
+    html += activityDetails(n);
+    if (state.mode==="model") html += `<div class="line">节点模型<button class="subButton" id="nodeModel" title="切换此节点的模型">${esc(state.models?.[n.id] || "默认")} ▾</button></div>`;
+    html += '<button class="subButton" id="actorEvents">节点事件</button>';
+    if(n.agenda || n.initiative)html+='<button class="subButton" id="taskHistory">任务轨迹</button>';
+    if (n.failed) {
+      const reasons = new Map([
+        ["RateLimited", "模型接口限流 429"],
+        ["JSONDecodeError", "格式错误"],
+        ["ValueError", "动作无效"],
+        ["IncompleteGeneration", "输出中断"],
+        ["AdapterFailure", "模型调用失败"],
+        ["TimeoutExpired", "请求超时"],
+      ]);
+      html += `<div class="line">待重试消息<span>${n.failed} 条</span></div>`;
+      for (const r of n.retries || []) {
+        html += `<div class="line">#${r.msg} · ${reasons.get(r.error) || "执行异常"}<span>已失败 ${r.attempts} 次</span></div>`;
+      }
+    }
     if (n.role!=="user"){
-      if (n.role === "public") html += `<div class="line">${n.service_mode === "individual" ? "人格型" : "机构型"}<span>${n.context_policy === "peer" ? "每位联系人固定会话" : "按需新建会话"}</span></div>`;
+      if (n.role === "public") html += `<div class="line">${n.initiative ? "独立智能体" : n.service_mode === "individual" ? "人格型" : "机构型"}<span>${n.context_policy === "peer" ? "每位联系人固定会话" : "按需新建会话"}</span></div>`;
       html+=`<div class="line">共享记忆 ${n.shared_memory?"已开启":"已关闭"}<span>外部处理中 ${n.remote_active}</span></div>`
       html += `<div class="line">工作空间<span>${n.service_mode === "individual" ? "本节点共用" : "按会话隔离"}</span></div>`;
       if(n.lan) html+=`<div class="line">${esc(n.lan)}<span>${n.published?"已公开":"仅内网"}</span></div><div class="line">公共出口<span>${esc(n.gateway)}</span></div>`
-      if(n.contacts) html+=`<div class="line">通讯录 ${n.contacts.length} 个智能体<span>等待转交回复 ${n.delegating}</span></div>`
+      if(n.initial_contacts) html += contactBook(n);
+      else if(n.contacts) html+=`<div class="line">通讯录 ${n.contacts.length} 个智能体<span>等待转交回复 ${n.delegating}</span></div>`
       if(n.role==="personal") html+=`<div class="line">主人通道 · ${n.owner_active?"处理中":"空闲"}<span>待确认 ${n.awaiting_owner}</span></div>`
     }
     if (n.role !== "user")
       html += `<div class="tools">外部并发容量<span class="spacer"></span><button id="down" aria-label="降低容量" ${n.capacity <= 1 ? "disabled" : ""}>−</button>${n.capacity}<button id="up" aria-label="增加容量" ${n.capacity >= 32 ? "disabled" : ""}>+</button></div>`;
   }
+  if (n?.initiative) {
+    const work = n.initiative;
+    html += `<section class="research"><div class="line">自主研究<span>已完成 ${work.done} 次</span></div>
+      <p>${work.current || work.next ? (work.current ? "当前" : "下一项")+" · "+esc(work.current || work.next) : "自主研究已结束"}</p>
+      ${work.report ? `<details id="report"><summary>最近一份报告</summary><p>${esc(work.report)}</p></details>` : ""}
+    </section>`;
+  }
   if (tab === "tasks") {
-    let [r, d] = progress(n);
+    const d = Math.min(n.done, n.agenda.length);
     html +=
-      `<div class="line">第 ${r} 轮<span>已完成 ${d} / ${n.agenda.length}</span></div>` +
+      `<div class="line">任务清单<span>已结束 ${d} / ${n.agenda.length}</span></div>` +
       n.agenda
         .map(
           (x, i) =>
@@ -362,12 +541,23 @@ function details() {
         ? shown
             .map(
               (e) =>
-                `<div class="msg"><time>${new Date(e.created * 1000).toTimeString().slice(0, 8)} · #${e.id}${e.src_ip && by[e.src]?.gateway === e.src_ip ? " · 出口 " + esc(e.src_ip) : ""}</time><b>${esc(by[e.src]?.label)} → ${esc(by[e.dst]?.label)}</b><p>${esc(e.body)}</p></div>`,
+                `<div class="msg"><time>${new Date(e.created * 1000).toTimeString().slice(0, 8)} · #${e.id}${by[e.initiator]?.initiative ? " · 自主研究" : ""}${e.src_ip && by[e.src]?.gateway === e.src_ip ? " · 出口 " + esc(e.src_ip) : ""}</time><b>${messageLabel(e.src)} → ${messageLabel(e.dst)}</b><p>${esc(e.body)}</p></div>`,
             )
             .join("")
         : '<p class="note">暂无消息。开始实验后，节点间的对话会显示在这里。</p>');
   }
+  const keepBook = $("savedPeers")?.open && d.dataset.node === n?.id;
+  const keepReport = $("report")?.open && d.dataset.node === n?.id;
   d.innerHTML = html;
+  d.dataset.node = n?.id || "";
+  if ($("savedPeers")) {
+    $("savedPeers").open = !!keepBook;
+    $("savedPeers").onclick = e => {
+      const peer = e.target.closest("[data-peer]")?.dataset.peer;
+      if (peer) openView("feed",peer);
+    };
+  }
+  if (keepReport && $("report")) $("report").open = true;
   d.scrollTop = top;
   $("pick").onchange = (e) => {
     if (tab === "tasks") {
@@ -375,6 +565,9 @@ function details() {
       openView(tab);
     } else openView(tab, e.target.value);
   };
+  if($("nodeModel")) $("nodeModel").onclick=()=>editNodeModel(n);
+  if($("actorEvents"))$("actorEvents").onclick=()=>jumpHistory({actor:n.id});
+  if($("taskHistory"))$("taskHistory").onclick=()=>jumpHistory({kind:"tasks",owner:n.id});
   if (n)
     $("toggle").onclick = () =>
       update({ op: "pause", node: n.id, value: !n.paused });
@@ -397,10 +590,13 @@ function render() {
   let ns = state.nodes,
     pub = ns.filter((n) => n.role === "public"),
     sum = (l, k) => l.reduce((s, n) => s + n[k], 0);
-  $("mode").value = state.mode;
+  drawPicker();
+  drawRate();
   $("status").textContent = state.error
     ? "异常停止"
-    : { idle: "待启动", running: "运行中", stopping: "正在结束" }[state.status];
+    : state.status === "idle" && state.completed ? "已完成"
+    : state.status === "running" && state.settling ? "研究收尾中"
+    : { idle: state.elapsed ? "已停止" : "待启动", running: "运行中", stopping: "正在结束" }[state.status];
   $("status").className = state.status;
   $("timer").textContent = [
     Math.floor(state.elapsed / 3600),
@@ -409,86 +605,80 @@ function render() {
   ]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
-  $("mode").disabled = $("start").disabled = state.status !== "idle";
+  const finished = state.completed && state.status === "idle";
+  const startLabel = finished ? (state.mode === "fixture" ? "重新演示" : "已完成") :
+    state.status === "idle" && state.elapsed ? "继续实验" : "开始实验";
+  if ($("start").textContent !== startLabel)
+    $("start").innerHTML = icon(finished && state.mode === "model" ? "check" : "play", 14) + startLabel;
+  $("start").disabled = managing || state.status !== "idle" || (finished && state.mode === "model");
+  $("start").title = finished && state.mode === "model" ? "清单已结束，可从实验菜单新建实验" : "";
+  $("profilesButton").disabled = !state.profiles;
   $("stop").disabled = state.status !== "running";
   $("stats").innerHTML = [
     ["nodes", "启用节点", ns.filter((n) => !n.paused).length, ns.length],
-    ["pulse", "公共并发", sum(pub, "active"), sum(pub, "capacity")],
+    ["pulse", "对外并发", sum(pub, "remote_active"), sum(pub, "capacity")],
     ["queue", "公共排队", sum(pub, "queue")],
     ["msg", "传递消息", state.messages],
+    ...(ns.some(n => n.failed) ? [["queue", "待重试消息", sum(ns, "failed")]] : []),
     [
       "done",
-      "完成任务",
-      sum(
-        ns.filter((n) => n.agenda),
-        "done",
-      ),
+      "已结束委托",
+      ns.reduce((v,n) => v + (n.agenda ? Math.min(n.done,n.agenda.length) : 0),0),
+      ns.reduce((v,n) => v + (n.agenda?.length || 0),0),
     ],
+    ... (pub.some(n => n.initiative) ? [
+      ["done", "已完成自主研究", pub.reduce((s,n) => s + (n.initiative?.done || 0), 0)],
+    ] : []),
   ]
     .map(
       ([k, l, v, t]) =>
         `<div class="stat">${icon(k, 18)}${l}<strong>${v}${t ? "<small> / " + t + "</small>" : ""}</strong></div>`,
     )
     .join("");
-  for (let t of ["home", "tasks", "feed"])
+  for (const t of tabs)
     $(t).classList.toggle("selected", t === tab);
   for (let n of ns) {
     let el = $("n-" + n.id);
     el.className =
       "node " +
-      n.role +
-      (n.service_mode === "individual" ? " individual" : "") +
+      roleClass(n) +
       (n.active ? " busy" : "") +
       (n.paused ? " paused" : "") +
       (n.failed ? " failed" : "") +
       ((tab === "tasks" ? selected : filter) === n.id ? " chosen" : "");
-    el.title =
-      n.label +
-      " · " +
-      (n.ip || "主人通道") +
-      " · " +
-      (n.paused ? "已暂停" : "处理中 " + n.active) +
-      " · 排队 " +
-      n.queue;
-    el.setAttribute("aria-label", n.label);
-    let meta = el.querySelector(".meta");
-    if (n.role==="personal")meta.textContent=n.awaiting_owner?"待主人确认 "+n.awaiting_owner:""
-    if (n.agenda) {
-      let [, d] = progress(n);
-      meta.innerHTML = `<span class="meter"><span class="track"><i style="width:${(100 * d) / n.agenda.length}%"></i></span>${d}/${n.agenda.length}</span>`;
-    }
-    if (n.role === "public") {
-      meta.innerHTML =
-        '<span class="slots">' +
-        Array.from(
-          { length: Math.max(n.capacity, n.active) },
-          (_, i) => '<i class="' + (i < n.active ? "used" : "") + '"></i>',
-        ).join("") +
-        `</span><small>${n.active}/${n.capacity} · 排队 ${n.queue}</small>`;
-    }
+    renderNodeActivity(n, el);
+  }
+  $("phaseKey").hidden = state.mode !== "model";
+  if (state.mode==="model") {
+    const lanes=ns.flatMap(n=>n.activity||[]);
+    const counts={infer:0,tool:0,rpm_wait:0,idle:0};
+    for(const a of lanes) if(a.phase in counts)counts[a.phase]++;
+    counts.idle=ns.reduce((s,n)=>s+Math.max(0,n.capacity+Number(!!n.initiative||n.role==="personal")-n.active),0);
+    for(const el of $("phaseKey").children)el.querySelector("b").textContent=counts[el.dataset.phase];
   }
   $("summary").innerHTML = pub
     .map(
       (n) =>
-        `<button class="entry public${n.service_mode === "individual" ? " individual" : ""}" data-node="${n.id}"><i class="key"></i>${esc(n.label)}<span class="grow"></span><small>${n.paused ? "暂停" : "排队 " + n.queue}</small><em>${n.active} / ${n.capacity}</em></button>`,
+        `<button class="entry ${roleClass(n)}" data-node="${n.id}"><i class="key"></i>${esc(n.label)}<span class="grow"></span><small>${n.paused ? "暂停" : n.queue ? "排队 " + n.queue : ""}</small><em>${n.remote_active} / ${n.capacity}</em></button>`,
     )
     .join("");
   $("people").innerHTML = ns
     .filter((n) => n.agenda)
     .map((n) => {
-      const [r, d] = progress(n);
-      return `<button class="entry user" data-node="${n.id}" title="第 ${r} 轮"><i class="key"></i>${esc(n.label)}<span class="track"><i style="width:${(100 * d) / n.agenda.length}%"></i></span><em>${n.paused ? "暂停" : d + " / " + n.agenda.length}</em></button>`;
+      const d = Math.min(n.done, n.agenda.length);
+      return `<button class="entry user" data-node="${n.id}" title="${agendaDone(n) ? "清单已结束" : "查看任务清单"}"><i class="key"></i>${esc(n.label)}<span class="track"><i style="width:${(100 * d) / (n.agenda.length || 1)}%"></i></span><em>${agendaDone(n) ? "已结束" : n.paused ? "暂停" : d + " / " + n.agenda.length}</em></button>`;
     })
     .join("");
   details();
 }
-function update(data) {
+function update(data, onFailure = toast) {
+  if (data && state) data = { view: viewID(state), ...data };
   sync = sync
     .then(async () => {
-      let reset = data?.op === "mode",
-        since = reset ? -1 : cursor;
+      const since = cursor;
+      const view = state ? "&view=" + encodeURIComponent(viewID(state)) : "";
       let r = await fetch(
-        API + (data ? "/control" : "/state") + "?since=" + since,
+        API + (data ? "/control" : "/state") + "?since=" + since + view,
         data
           ? {
               method: "POST",
@@ -498,26 +688,48 @@ function update(data) {
           : {},
       );
       if (!r.ok) {
-        toast("操作失败，请检查后端状态");
+        const info = await r.json().catch(() => ({}));
+        onFailure(info.error || "操作失败，请检查后端状态");
         return;
       }
       let next = await r.json(),
         init =
           !state ||
-          state.mode !== next.mode ||
+          viewID(state) !== viewID(next) ||
           state.nodes.length !== next.nodes.length ||
+          next.nodes.some(n => !by[n.id]) ||
           state.messages > next.messages ||
-          reset;
+          (state.social == null) !== (next.social == null) || state.social > next.social;
       if (init) {
         events = [];
+        if (deletion.open) deletion.close();
+        if ($("profilesDialog").open) $("profilesDialog").close();
+        if ($("modelDialog").open) $("modelDialog").close();
         follow = true;
         frozen = [];
         last = "";
         cursor = -1;
       }
+      const contactsChanged = !init && next.nodes.some(n=>n.initial_contacts &&
+        n.contacts.join(",")!==by[n.id].contacts.join(","));
+      const previousSocial = init ? null : state.social;
       state = next;
       by = Object.fromEntries(state.nodes.map((n) => [n.id, n]));
-      if (init) build();
+      $("community").hidden = state.social == null;
+      if (init && tab==="community") {
+        if (state.social==null) {
+          tab="home";
+          $("intro").hidden=false;
+        }
+        showCommunity();
+      }
+      if (init) {
+        if (!by[selected]?.agenda) selected = state.nodes.find(n => n.agenda)?.id;
+        if (!by[filter]) filter = "";
+        coords = {};
+        build();
+      }
+      if (init || state.social !== previousSocial) updateCommunityMap(previousSocial);
       for (let e of state.events) {
         if (e.id <= cursor) continue;
         cursor = e.id;
@@ -525,15 +737,20 @@ function update(data) {
         if (!init) animate(e);
       }
       events.length = Math.min(events.length, 150);
+      if (contactsChanged || state.events.length) drawLinks();
       $("link").textContent = "后端已连接";
       $("link").className = "";
       render();
+      return next;
     })
     .catch((e) => {
       console.error(e);
+      if (data) onFailure("未连接到后端，请重试");
       $("link").textContent = "连接中断";
       $("link").className = "off";
-      $("start").disabled = $("stop").disabled = true;
+      $("start").disabled = $("stop").disabled = $("mode").disabled = true;
+      pickerSignature = "";
+      showRateOffline();
     });
   return sync;
 }
@@ -541,4 +758,4 @@ async function poll() {
   await update();
   setTimeout(poll, 550);
 }
-poll();
+window.addEventListener("DOMContentLoaded", poll);

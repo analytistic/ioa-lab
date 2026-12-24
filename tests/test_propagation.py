@@ -15,7 +15,7 @@ class Propagation(unittest.IsolatedAsyncioTestCase):
                 await self.probe(Path(folder) / "probe.db", relay)
 
     async def probe(self, path, relay):
-        cfg = json.loads(Path("network/console.json").read_text())
+        cfg = json.loads(Path("network/venue_example.json").read_text())
         cfg["context_policy"] = "peer"
         for a in cfg["agents"].values():
             if a["kind"] == "user":

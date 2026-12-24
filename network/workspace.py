@@ -61,6 +61,24 @@ def volume(namespace, view):
     return "ioa-work-" + context_key(namespace, view)
 
 
+def container_label(namespace):
+    return "ioa.experiment=" + hashlib.sha256(str(namespace).encode()).hexdigest()[:24]
+
+
+def live_containers(namespace):
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-q", "--filter", "label=" + container_label(namespace)],
+            timeout=3,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return len(result.stdout.splitlines())
+
+
 def run(namespace, view, tool, source):
     if tool not in TOOLS or len(source.encode()) > 32768:
         raise ValueError("Invalid tool call")
@@ -71,6 +89,8 @@ def run(namespace, view, tool, source):
         "docker",
         "run",
         "--pull=never",
+        "--label",
+        container_label(namespace),
         "--name",
         name,
         "--rm",

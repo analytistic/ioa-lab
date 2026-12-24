@@ -1,7 +1,7 @@
 import { Agent } from "@earendil-works/pi-agent-core";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
-import { readFileSync } from "node:fs";
-const { messages, modelId, baseUrl } = JSON.parse(readFileSync(0, "utf8"));
+import { readFileSync, writeFileSync } from "node:fs";
+const { messages, modelId, baseUrl, options: generation = {} } = JSON.parse(readFileSync(0, "utf8"));
 const model = {
   id: modelId,
   name: modelId,
@@ -47,10 +47,21 @@ import { execFileSync } from "node:child_process";
 async function transport(url, options) {
   if (String(url) !== baseUrl + "/chat/completions")
     throw Error("Unexpected endpoint");
-  const data = execFileSync(process.env.LAB_PYTHON, ["transport.py"], {
-    input: options.body,
-    maxBuffer: 8 * 1024 * 1024,
-  });
+  let data;
+  try {
+    data = execFileSync(process.env.LAB_PYTHON, ["transport.py"], {
+      input: JSON.stringify({ ...JSON.parse(options.body), ...generation }),
+      maxBuffer: 8 * 1024 * 1024,
+    });
+  } catch (error) {
+    // Forward transport.RATE_LIMIT_EXIT before Pi turns it into a generic error.
+    if (error.status === 29) {
+      const delay = JSON.parse(String(error.stdout || "null"));
+      writeFileSync(1, JSON.stringify(delay));
+      process.exit(29);
+    }
+    throw error;
+  }
   return new Response(data, {
     headers: { "content-type": "text/event-stream" },
   });
@@ -68,7 +79,7 @@ const agent = new Agent({
 });
 await agent.prompt(messages.at(-1).content);
 const last = agent.state.messages.at(-1);
-if (last.role !== "assistant" || last.stopReason !== "stop") {
+if (last.role !== "assistant") {
   console.error(
     "Pi request failed:",
     last.stopReason,
@@ -82,6 +93,7 @@ console.log(
       .filter((c) => c.type === "text")
       .map((c) => c.text)
       .join(""),
-    usage: last.usage,
+    usage: last.usage ?? {},
+    stopReason: last.stopReason,
   }),
 );

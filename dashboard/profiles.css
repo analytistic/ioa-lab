@@ -1,0 +1,71 @@
+#profilesButton { color:var(--text); padding:0 6px; gap:6px; }
+#profilesDialog {
+  width:650px; max-width:calc(100vw - 28px); padding:0; border-radius:9px;
+  max-height:calc(100dvh - 32px); color:var(--text);
+  --input-border:color-mix(in srgb,var(--muted) 29%,transparent);
+}
+#profilesDialog button { margin:0; font-size:12px; }
+.profilesHead, .profileMain, .profileActions, .power, #allField { display:flex; align-items:center; }
+.profilesHead { padding:11px 14px 11px 20px; border-bottom:1px solid var(--line); justify-content:space-between; }
+#profilesTitle { margin:0; font-size:14px; font-weight:550; letter-spacing:0; }
+#closeProfiles { width:28px; font-size:22px !important; color:var(--muted); }
+.profilesLayout { display:grid; grid-template-columns:174px minmax(0,1fr); }
+.profilesRail { padding:12px 10px; background:color-mix(in srgb,var(--rail) 58%,var(--panel)); border-right:1px solid var(--line); }
+#profileList { overflow-y:auto; max-height:330px; }
+#profileList button {
+  width:100%; display:grid; justify-content:stretch; grid-template-columns:8px 1fr;
+  gap:2px 8px; padding:8px 11px; text-align:left; height:auto; margin-bottom:3px; border-radius:5px;
+}
+#profileList button[aria-pressed=true] { color:var(--blue); background:color-mix(in srgb,var(--blue) 12%,transparent); }
+#profileList i { border-radius:50%; width:6px; height:6px; background:var(--muted); }
+#profileList .on { background:var(--individual-tone); }
+#profileList span { overflow:hidden; text-overflow:ellipsis; font-weight:550; }
+#profileList small { grid-column:2; color:var(--muted); font-size:11px; }
+#newProfile { width:100%; justify-content:flex-start; color:var(--blue); padding-left:10px; }
+#profileForm { display:grid; grid-template-columns: minmax(0,1fr); align-content:start; padding:17px 21px; gap:13px; }
+.profileMain { justify-content:space-between; gap:14px; }
+.profileMain strong { font-size:15px; font-weight:580; overflow-wrap:anywhere; }
+#profileForm label { font-size:12px; color:var(--text); }
+#profileForm :is(input:not([type=checkbox]), select) {
+  display:block; width:100%; margin-top:5px; height:34px; padding-inline:9px;
+  border:1px solid var(--input-border); background:var(--rail); border-radius:4px;
+  font-variant-numeric:tabular-nums;
+}
+#profileForm input:not([type=checkbox]) { cursor:text; }
+#profileForm input::placeholder { color:var(--muted); }
+#profileForm :is(input,select):focus-visible { outline:1px solid var(--blue); }
+#profileForm .power { gap:8px; color:var(--muted); white-space:nowrap; cursor:pointer; }
+#profileEnabled {
+  appearance:none; width:30px; height:17px; padding:3px; margin:0; border-radius:12px;
+  background:var(--muted); transition:background .15s;
+}
+#profileEnabled:checked { background:#527fda; }
+#profileEnabled:before { display:block; content:''; height:11px; width:11px; border-radius:50%; background:white; transition:transform .15s; }
+#profileEnabled:checked:before { transform:translateX(13px); }
+.profileFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+#lengthHint { margin:-6px 0 0; font-size:11px; color:var(--muted); }
+#allField { gap:7px; cursor:pointer; }
+#applyAll { height:14px; width:14px; margin:0; accent-color:#527fda; }
+#profileError { color:var(--error-tone); font-size:12px; }
+#profileError:empty { display:none; }
+.profileActions { gap:8px; border-top:1px solid var(--line); padding-top:14px; }
+.profileActions span { flex:1; font-size:11px; color:var(--muted); }
+#cancelProfile { border:1px solid var(--input-border); }
+@media(max-width:760px) {
+  #profilesButton span { display:none; }
+  header { gap:4px; }
+}
+@media(max-width:590px) {
+  .profilesLayout { display:block; }
+  .profilesRail, #profileList { display:flex; align-items:center; }
+  .profilesRail { padding:6px 9px; border-right:0; border-bottom:1px solid var(--line); }
+  #profileList { overflow-x:auto; }
+  #profileList button { width:auto; flex-shrink:0; padding:6px 8px; margin:0; }
+  #profileList span { max-width:114px; }
+  #newProfile { width:auto; }
+  #profileForm { padding:14px; gap:12px; }
+}
+@media(max-width:390px) {
+  header { gap:2px; }
+  #profilesButton, #theme, #panel { padding:0 3px; }
+}

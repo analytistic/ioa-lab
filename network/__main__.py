@@ -7,9 +7,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from transport import configured
-
+from . import storage
 from .drivers import for_world
+from .models import Catalog
 from .routing import context_id
 from .world import World
 
@@ -31,11 +31,15 @@ def status(db):
         print(row[0], "已发起", row[1], "已完成", row[2])
     print(
         "未处理",
-        db.execute("SELECT count(*) FROM inbox WHERE processed IS NULL").fetchone()[0],
+        db.execute(
+            "SELECT count(*) FROM inbox i JOIN tasks t ON t.id=i.task WHERE t.finished=0 AND i.processed IS NULL"
+        ).fetchone()[0],
         "待投递任务",
         db.execute("SELECT count(*) FROM incoming").fetchone()[0],
         "待重试",
-        db.execute("SELECT count(*) FROM failures").fetchone()[0],
+        db.execute(
+            "SELECT count(*) FROM failures f JOIN inbox i ON i.id=f.msg JOIN tasks t ON t.id=i.task WHERE t.finished=0 AND i.processed IS NULL"
+        ).fetchone()[0],
     )
     for row in db.execute(
         "SELECT i.id,i.task,i.src,i.dst,t.seq FROM inbox i LEFT JOIN turns t ON i.processed=t.seq ORDER BY i.id DESC LIMIT 8"
@@ -46,11 +50,24 @@ def status(db):
 async def serve(a):
     config = None if a.cmd == "resume" else json.loads(a.config.read_text())
     opts = {} if config is None else dict(visibility=a.visibility, backend=a.backend)
-    if config is not None and a.backend == "model" and not configured():
-        raise SystemExit("请先通过环境变量提供 IOA_BASE_URL、IOA_API_KEY、IOA_MODEL。")
+
+    def model_settings(cfg):
+        catalog = Catalog.project()
+        default = cfg.get("model") or catalog.default()
+        if not catalog.ready(
+            node.get("model") or default for node in cfg["agents"].values()
+        ):
+            raise SystemExit("请在项目 .env 或环境变量中配置可用模型、接口和密钥。")
+        return catalog
+
+    catalog = (
+        model_settings(config) if config is not None and a.backend == "model" else None
+    )
     with World(a.db, config, **opts) as w:
-        if w.backend == "model" and not configured():
-            raise SystemExit("请设置 IOA_BASE_URL、IOA_API_KEY、IOA_MODEL")
+        if w.backend == "model":
+            w.catalog = catalog or model_settings(w.config)
+            if not w.config.get("model"):
+                w.config["model"] = w.catalog.default()
         decide = for_world(w)
         stop = asyncio.Event()
 
@@ -64,7 +81,14 @@ async def serve(a):
             loop.add_signal_handler(s, drain)
         print("运行中", a.db, w.backend, w.visibility, "Ctrl+C 停止", flush=True)
         try:
-            await w.run(decide, a.limit, a.workers, not a.once, stop)
+            await w.run(
+                decide,
+                a.limit,
+                a.workers,
+                a.continuous,
+                stop,
+                experiment=not (a.once or a.continuous),
+            )
         finally:
             status(w.db)
 
@@ -73,7 +97,17 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ["start", "resume", "status", "add", "snapshot", "log", "memory"]:
+    for name in [
+        "start",
+        "resume",
+        "restart",
+        "status",
+        "add",
+        "snapshot",
+        "log",
+        "calls",
+        "memory",
+    ]:
         s = sub.add_parser(name)
         s.add_argument("db", type=Path)
         if name == "start":
@@ -87,19 +121,48 @@ def main():
         if name in ("start", "resume"):
             s.add_argument("--limit", type=int)
             s.add_argument("--workers", type=int, default=8)
-            s.add_argument("--once", action="store_true", help="只运行一轮清单")
+            policy = s.add_mutually_exclusive_group()
+            policy.add_argument(
+                "--once", action="store_true", help="用户和独立研究清单都只运行一轮"
+            )
+            policy.add_argument(
+                "--continuous", action="store_true", help="循环派发任务，直到手动停止"
+            )
         if name == "add":
             s.add_argument("user")
             s.add_argument("request")
-        if name in ("log", "memory"):
+        if name in ("log", "memory", "calls"):
             s.add_argument("--actor")
-        if name == "snapshot":
+        if name in ("snapshot", "restart"):
             s.add_argument("output", type=Path)
     a = p.parse_args()
     if a.cmd in ("start", "resume"):
         asyncio.run(serve(a))
         return
     with closing(connect(a.db)) as db:
+        if a.cmd == "restart":
+            config, visibility, mode, backend = storage.settings(db)
+            if a.output.exists():
+                p.error("新实验需要未使用的数据库路径")
+            with World(
+                a.output, config, visibility=visibility, mode=mode, backend=backend
+            ):
+                print("已按初始配置创建独立实验，尚未启动", a.output)
+        if a.cmd == "calls":
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='model_calls'"
+            ).fetchone():
+                p.error("旧数据库没有逐次调用记录")
+            db.row_factory = sqlite3.Row
+            for call in db.execute(
+                "SELECT * FROM model_calls WHERE (? IS NULL OR actor=?) ORDER BY id",
+                (a.actor, a.actor),
+            ):
+                entry = dict(call)
+                for key in ("prompt", "usage", "result"):
+                    if entry[key] is not None:
+                        entry[key] = json.loads(entry[key])
+                print(json.dumps(entry, ensure_ascii=False))
         if a.cmd == "status":
             status(db)
         if a.cmd == "memory":
@@ -145,7 +208,8 @@ def main():
             if (
                 not a.request.strip()
                 or not db.execute(
-                    "SELECT 1 FROM agenda WHERE owner=?", (a.user,)
+                    "SELECT 1 FROM agenda WHERE owner=? AND owner NOT IN (SELECT name FROM nodes)",
+                    (a.user,),
                 ).fetchone()
             ):
                 p.error("无效用户或空任务")

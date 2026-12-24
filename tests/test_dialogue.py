@@ -12,7 +12,7 @@ class Dialogue(unittest.IsolatedAsyncioTestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.path = Path(d.name) / "test.db"
-        self.config = json.loads(Path("network/console.json").read_text())
+        self.config = json.loads(Path("network/venue_example.json").read_text())
         for n, a in self.config["agents"].items():
             if a["kind"] == "user":
                 a["agenda"] = a["agenda"][:1] if n == "mei" else []

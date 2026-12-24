@@ -14,7 +14,7 @@ from network.world import World
 
 class Individual(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_network(self):
-        config = json.loads(Path("network/console.json").read_text())
+        config = json.loads(Path("network/venue_example.json").read_text())
         for n, agent in config["agents"].items():
             if agent["kind"] == "user":
                 agent.update(agenda=[], user_checkins=False)
@@ -56,7 +56,7 @@ class Individual(unittest.IsolatedAsyncioTestCase):
         os.getenv("IOA_TEST_DOCKER") == "1", "Docker integration disabled"
     )
     async def test_two_contacts_share_live_volume(self):
-        config = json.loads(Path("network/console.json").read_text())
+        config = json.loads(Path("network/venue_example.json").read_text())
         for agent in config["agents"].values():
             if agent["kind"] == "user":
                 agent.update(agenda=[], user_checkins=False)

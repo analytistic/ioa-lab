@@ -13,7 +13,7 @@ class OwnerChannel(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / "test.db"
-        self.config = json.loads(Path("network/console.json").read_text())
+        self.config = json.loads(Path("network/venue_example.json").read_text())
         for n in self.config["agents"].values():
             if n["kind"] == "user":
                 n["agenda"] = []

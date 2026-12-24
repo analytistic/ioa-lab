@@ -4,7 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>IoA Lab · 智能体互联网</title>
-    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M7 8L16 24L25 8Z' fill='none' stroke='%23c7a2ff' stroke-width='2'/%3E%3Ccircle cx='7' cy='8' r='5' fill='%23ffc46b'/%3E%3Ccircle cx='25' cy='8' r='5' fill='%23c7a2ff'/%3E%3Ccircle cx='16' cy='24' r='6' fill='%2372baff'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="style.css?v=25" />
+    <link rel="stylesheet" href="inspect.css?v=1" />
+    <link rel="stylesheet" href="community.css?v=3" />
+    <link rel="stylesheet" href="profiles.css?v=1" />
   </head>
   <body>
     <header>
@@ -23,29 +27,47 @@
       ><b>IoA Lab</b>
       <h1>智能体互联网</h1>
       <span class="grow"></span
+      ><button id="profilesButton" title="全局模型配置" aria-label="全局模型配置" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+          <path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+        </svg><span>模型配置</span></button
       ><button id="theme" aria-label="切换主题"></button
       ><span id="status">待启动</span><time id="timer">00:00:00</time
-      ><select id="mode" aria-label="运行模式">
-        <option value="fixture">本地演示</option>
-        <option value="model">模型实验</option></select
+      ><div id="experimentPicker">
+        <button type="button" id="mode" aria-expanded="false" aria-controls="experimentMenu" disabled>
+          <span id="modeName">本地演示</span><span id="modeId" hidden></span>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 6 5 5 5-5"/></svg>
+        </button>
+        <div id="experimentMenu" role="group" aria-label="切换实验" hidden>
+          <button id="demoChoice"><span class="pickMark">✓</span>本地演示</button>
+          <div class="pickerTitle">模型实验 <span id="experimentCount"></span></div>
+          <div id="experimentList"></div>
+          <div class="pickerFooter">
+            <p id="pickerHint" hidden>结束运行后可以切换、新建或删除实验</p>
+            <button id="createExperiment"><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5"><path d="M8 2v12M2 8h12"/></svg>新建实验</button>
+          </div>
+        </div>
+      </div
       ><button id="start" class="main" disabled>开始实验</button
       ><button id="stop" disabled>结束</button>
     </header>
     <aside>
       <nav>
         <button id="home">概览</button><button id="tasks">任务</button
-        ><button id="feed">消息</button><span class="grow"></span
+        ><button id="feed">消息</button><button id="community" hidden>社区</button><button id="history">事件</button><button id="statistics">报告</button><span class="grow"></span
         ><button id="back" aria-label="收起面板">×</button>
       </nav>
       <div id="intro">
         <h2>网络概况</h2>
         <div id="stats"></div>
-        <h2>公共智能体 <small>处理中 / 容量</small></h2>
+        <h2>公共智能体 <small>对外处理中 / 容量</small></h2>
         <div id="summary"></div>
         <h2>用户任务 <small>本轮进度</small></h2>
         <div id="people"></div>
       </div>
       <div id="detail" hidden></div>
+      <div id="inspection" hidden></div>
+      <section id="communityPanel" aria-label="智能体社区" hidden></section>
       <div class="foot">
         <span id="link">正在连接</span
         ><button id="help" title="使用说明" aria-label="使用说明"></button>
@@ -55,14 +77,68 @@
       <div id="canvas">
         <svg id="space"></svg>
         <div id="nodes"></div>
+        <button id="communityHub" aria-controls="communityPanel" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 3h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-6l-5 4v-4a4 4 0 0 1-3-4V7a4 4 0 0 1 4-4Z"/>
+            <path d="M7 8h8m-8 3.5h5"/>
+          </svg>
+          社区<span id="hubCount"></span>
+          <span id="hubActivity" aria-hidden="true"></span>
+        </button>
       </div>
       <div class="right toolsbar">
         <button id="fit" title="适应画布"></button
         ><button id="plus" title="放大"></button
         ><button id="minus" title="缩小"></button>
       </div>
+      <div id="rateDock" hidden>
+        <section id="rateHistory" aria-labelledby="rateHistoryTitle">
+          <div class="rateHeading">
+            <span id="rateHistoryTitle">429 限流 · 近 30 分钟</span>
+            <span id="rateCount"></span>
+            <span id="actualRate" title="近 60 秒发起的模型请求数，含重试和未返回的请求"><span>实测</span> <b id="rpmActual">—</b> RPM</span>
+            <span class="rateKey">RPM 调整</span>
+          </div>
+          <div id="ratePlot" tabindex="0" role="group" aria-label="最近 30 分钟累计限流事件，用左右方向键查看详情">
+            <svg id="rateSvg" aria-hidden="true"></svg>
+            <div id="rateTip" role="status" hidden></div>
+          </div>
+        </section>
+        <section id="rpmPane" aria-label="模型请求限速">
+          <div id="rpmWheel" role="slider" aria-label="全局 RPM 上限" tabindex="0"
+            title="滚动鼠标滚轮、拖动旋钮或按方向键调节上限">
+            <svg viewBox="0 0 80 80" aria-hidden="true">
+              <path class="rpmTrack" d="M16.665 63.335 A33 33 0 1 1 63.335 63.335" />
+              <path id="rpmArc" d="M16.665 63.335 A33 33 0 1 1 63.335 63.335" pathLength="100" />
+              <circle id="rpmDot" cx="16.665" cy="63.335" r="4.5" />
+            </svg>
+            <div><strong id="rpmTarget"></strong><small>RPM 上限</small></div>
+          </div>
+          <div class="rpmControls">
+            <div class="rpmHeading">
+              <span title="所有节点的模型请求共用该上限">全局限速</span>
+              <button id="rpmDec" aria-label="降低 5 RPM">−5</button>
+              <button id="rpmInc" aria-label="提高 5 RPM">+5</button>
+            </div>
+            <input type="range" id="rpmRange" aria-label="每分钟模型请求上限" />
+            <div class="rpmMetrics">
+              <span id="rpmSync" aria-live="polite"></span>
+              <span title="正在等待发起模型请求的数量">等待 <b id="rpmWaiting">0</b></span>
+            </div>
+          </div>
+        </section>
+      </div>
       <div class="legend">
-        <span>用户</span><span>个人智能体</span><span>机构型</span><span>人格型</span>
+        <span class="user">用户</span>
+        <span class="personal">个人智能体</span>
+        <span class="public" id="orgKey">公共 · 机构</span>
+        <span class="individual" id="individualKey" hidden>公共 · 独立</span>
+      </div>
+      <div id="phaseKey" hidden aria-label="并发状态">
+        <span data-phase="infer">推理<b>0</b></span>
+        <span data-phase="tool">工具<b>0</b></span>
+        <span data-phase="rpm_wait">等 RPM<b>0</b></span>
+        <span data-phase="idle">空闲<b>0</b></span>
       </div>
     </main>
     <dialog>
@@ -70,6 +146,63 @@
       <button id="close">关闭</button>
     </dialog>
     <div id="toast"></div>
-    <script src="app.js"></script>
+    <dialog id="deleteDialog" aria-labelledby="deleteTitle" aria-describedby="deleteWarning">
+      <h3 id="deleteTitle">删除实验 <span id="deleteId"></span>？</h3>
+      <p id="deleteWarning">该实验的任务进度、对话、记忆、模型调用记录和 Docker 工作空间都会永久删除。其他实验不受影响。</p>
+      <div><button id="cancelDelete" autofocus>取消</button><button id="confirmDelete">确认删除</button></div>
+    </dialog>
+    <dialog id="modelDialog">
+      <form id="modelForm">
+        <h3>切换模型 · <span id="modelNode"></span></h3>
+        <select id="modelId" aria-label="节点模型" required></select>
+        <p class="note">从全局已启用的模型中选择。已发出的请求不变，等待中的请求、重试和后续调用在放行时使用新模型。变更会保存在本实验中。</p>
+        <div id="modelError" role="alert"></div>
+        <div class="inspectControls"><button id="modelDefault" type="button">恢复默认</button><span class="grow"></span><button type="button" id="cancelModel">取消</button><button class="main" id="saveModel">保存</button></div>
+      </form>
+    </dialog>
+    <dialog id="profilesDialog" aria-labelledby="profilesTitle">
+      <div class="profilesHead">
+        <h2 id="profilesTitle">全局模型配置</h2>
+        <button type="button" id="closeProfiles" aria-label="关闭模型配置">×</button>
+      </div>
+      <div class="profilesLayout">
+        <div class="profilesRail">
+          <div id="profileList" aria-label="模型列表"></div>
+          <button id="newProfile" type="button">＋ 添加模型</button>
+        </div>
+        <form id="profileForm" autocomplete="off">
+          <div class="profileMain">
+            <strong id="profileTitle"></strong>
+            <label class="power"><span id="powerLabel">启用</span><input id="profileEnabled" type="checkbox" role="switch" aria-label="启用模型"></label>
+          </div>
+          <label id="newModelField">模型 ID<input id="profileModel" required maxlength="128" placeholder="输入接口使用的模型 ID" spellcheck="false"></label>
+          <label>Base URL<input type="url" id="profileUrl" spellcheck="false" required maxlength="1500" placeholder="https://example.com/v1"></label>
+          <label>API Key<input type="password" id="profileKey" maxlength="2048" autocomplete="new-password" spellcheck="false" placeholder="填写 API Key"></label>
+          <div class="profileFields">
+            <label>推理强度<select id="profileEffort"></select></label>
+            <label>生成上限<input id="profileLimit" type="text" inputmode="decimal" placeholder="Pi 默认 16k" aria-describedby="lengthHint"></label>
+          </div>
+          <label id="budgetField" hidden>思考预算 · thinking_budget<input type="text" inputmode="decimal" id="profileBudget" placeholder="例如 8k" aria-describedby="lengthHint"></label>
+          <p id="lengthHint"></p>
+          <label id="replaceField" hidden>切换正在使用此模型的节点至<select id="replaceModel"></select></label>
+          <label id="allField"><input type="checkbox" id="applyAll"><span id="allCaption">应用到当前实验的全部节点</span></label>
+          <div id="profileError" role="alert"></div>
+          <div class="profileActions">
+            <span>仅保存至本机 .env · 下次请求生效</span>
+            <button id="cancelProfile" type="button">取消</button>
+            <button class="main" id="saveProfile" type="submit">保存配置</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+    <script src="activity.js?v=6"></script>
+    <script src="app.js?v=33"></script>
+    <script src="experiments.js?v=1"></script>
+    <script src="timeline.js?v=2"></script>
+    <script src="rpm.js?v=4"></script>
+    <script src="profiles.js?v=2"></script>
+    <script src="inspect.js?v=6"></script>
+    <script src="community.js?v=1"></script>
+    <script src="community-map.js?v=2"></script>
   </body>
 </html>

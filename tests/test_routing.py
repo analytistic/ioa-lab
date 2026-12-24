@@ -14,7 +14,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "lab.db"
-        self.c = json.loads(Path("network/console.json").read_text())
+        self.c = json.loads(Path("network/venue_example.json").read_text())
         self.c.update(json.loads(Path("network/example-lans.json").read_text()))
         for a in self.c["agents"].values():
             if a["kind"] == "user":

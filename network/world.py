@@ -7,8 +7,24 @@ from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import demo, protocol, recall, routing, sessions, storage, task_index, tools
+from . import (
+    address_book,
+    call_trace,
+    demo,
+    observations,
+    protocol,
+    recall,
+    routing,
+    sessions,
+    social,
+    storage,
+    task_index,
+    tools,
+    user_prompt,
+)
+from .activity import Activity
 from .config import prepare
+from .rate import DispatchStopped
 from .storage import dumps as dumps
 
 
@@ -17,9 +33,15 @@ class World:
         self, path, config=None, visibility="private", mode="live", backend="fixture"
     ):
         self.paused = set()
+        self.rate = None
+        self.catalog = None
         self.active = {}
-        self.path = Path(path).resolve()
+        self.activity = Activity()
+        self.write_lock = asyncio.Lock()
         creating = config is not None
+        if path is None and (not creating or backend != "fixture"):
+            raise ValueError("Only a new scripted demo can run without a database path")
+        self.path = Path(path).resolve() if path is not None else None
         with ExitStack() as resources:
             if creating:
                 if (
@@ -36,17 +58,42 @@ class World:
             self.config = config
             self.agents = config["agents"]
             self.pa = prepare(config, visibility, restoring=not creating)
+            # A root task is started either by a user or by an independent agent.
+            # Both reuse the durable scheduler. Only users have a personal assistant.
+            self.plans = {
+                n: list(a["projects"]) if "projects" in a else a.get("agenda", [])
+                for n, a in self.agents.items()
+                if n in self.pa or "projects" in a
+            }
             self.ips = routing.addresses(self.agents)
             if not creating:
                 for name, ip in storage.saved_ips(self.db).items():
                     if name in self.ips and "ip" not in self.agents[name]:
                         self.ips[name] = ip
             self.directory = routing.Directory(self.ips, config.get("lans", {}))
+            self.initial_contacts = address_book.initial_contacts(self)
             if creating:
                 self.db = storage.connect(resources, self.path, True)
                 storage.initialize(self.db, config, visibility, mode, backend)
             sessions.setup(self.db, self.ips, self.pa)
             task_index.setup(self.db)
+            call_trace.setup(self.db)
+            observations.setup(self.db)
+            if self.initial_contacts:
+                address_book.setup(self.db)
+            if config.get("social"):
+                social.setup(self.db)
+            # Reapply model choices without changing the scenario snapshot.
+            for actor, model in self.db.execute(
+                "SELECT actor,name FROM observations WHERE kind='model' ORDER BY id"
+            ):
+                if actor in self.agents:
+                    self.agents[actor]["model"] = model
+            saved = self.db.execute(
+                "SELECT name FROM default_model WHERE id=1"
+            ).fetchone()
+            if saved:
+                self.config["model"] = saved[0]
             self.tick = self.db.execute(
                 "SELECT coalesce(max(tick),0) FROM turns"
             ).fetchone()[0]
@@ -54,7 +101,7 @@ class World:
                 with self.db:
                     self.db.executemany(
                         "INSERT INTO agenda VALUES(?,0,0)",
-                        ((owner,) for owner in self.pa),
+                        ((owner,) for owner in self.plans),
                     )
                     for task in config.get("tasks", []):
                         self._add(task)
@@ -72,19 +119,29 @@ class World:
     def _add(self, t):
         if t["user"] not in self.pa or not t["id"] or not t["request"].strip():
             raise ValueError("invalid task")
+        self._start(t["id"], t["user"], t["request"])
+
+    def _start(self, task, actor, request):
         if self.db.execute(
-            "SELECT 1 FROM tasks WHERE owner=? AND finished=0", (t["user"],)
+            "SELECT 1 FROM tasks WHERE owner=? AND finished=0", (actor,)
         ).fetchone():
             raise ValueError("owner busy")
         self.db.execute(
             "INSERT INTO tasks(id,owner,request,opened) VALUES(?,?,?,?)",
-            (t["id"], t["user"], t["request"], time.time()),
+            (task, actor, request, time.time()),
         )
-        self.send(t["id"], "system", t["user"], t["request"], "start")
+        if actor in self.pa:
+            self.send(task, "system", actor, request, "start")
+        else:
+            goal = self.agents[actor]["projects"][request]["goal"]
+            self.send(task, "system", actor, goal, "initiative")
 
     def add(self, t):
         with self.db:
             self._add(t)
+
+    def contacts(self, actor):
+        return address_book.contacts(self, actor)
 
     def context_policy(self, receiver):
         return self.agents[receiver]["context_policy"]
@@ -174,6 +231,8 @@ class World:
             ),
         ).lastrowid
 
+        if kind in observations.MESSAGE_KINDS:
+            observations.log(self.db, task, msg, src, "message", peer=dst, name=kind)
         if kind == "reply" and waiting:
             self.db.execute("UPDATE delegates SET result=? WHERE child=?", (msg, reply))
         return msg
@@ -189,7 +248,9 @@ class World:
             for r in self.db.execute(
                 """
           WITH eligible AS (
-            SELECT min(i.id) AS id FROM inbox i LEFT JOIN consultations c
+            SELECT min(i.id) AS id FROM inbox i
+            JOIN tasks live ON live.id=i.task AND live.finished=0
+            LEFT JOIN consultations c
             ON c.agent=i.dst AND c.peer=i.channel AND c.closed IS NULL
             LEFT JOIN delegates d ON d.agent=i.dst AND d.peer=i.channel AND d.closed IS NULL
             WHERE i.processed IS NULL AND (d.child IS NULL OR i.id=d.result) AND (c.request IS NULL OR i.id=c.decision)
@@ -217,9 +278,8 @@ class World:
         return data
 
     def history(self, name, owner):
-        channel = (
-            "main" if name in (owner, self.pa[owner]) else self.ips[self.pa[owner]]
-        )
+        caller = self.pa.get(owner, owner)
+        channel = "main" if name in (owner, caller) else self.ips[caller]
         # Inspection only. Never merge separate conversations into one history.
         thread = None
         if channel != "main" and self.context_policy(name) == "caller":
@@ -238,23 +298,30 @@ class World:
         kind = m["kind"]
         is_user = actor["kind"] == "user"
         own = actor["kind"] == "personal" and m["channel"] == "main"
+        independent = "projects" in actor and m["channel"] == "main"
         pending = []
         original = None
-        contacts = [self.pa[name]] if is_user else self.directory.contacts(name)
+        contacts = [self.pa[name]] if is_user else self.contacts(name)
         if is_user:
             targets = [self.pa[name]]
             if kind == "check_in":
                 targets.append("silent")
             if kind == "dialogue":
                 targets.append("done")
-        elif own:
+        elif own or independent:
             targets = contacts.copy()
             pending = routing.pending_contacts(self.db, m)
             if pending:
                 targets.append("wait")
+            elif independent:
+                targets.append("done")
             else:
-                targets.extend([owner, "clarify"])
-            targets.extend(tools.OWNER_TOOLS)
+                targets.append(owner)
+            if own:
+                # Other agents may still be working when the owner needs a question.
+                if not routing.owner_exchange_pending(self.db, m):
+                    targets.append("clarify")
+                targets.extend(tools.OWNER_TOOLS)
         else:
             original = routing.active_request(self.db, m)
             targets = routing.remote_targets(
@@ -283,16 +350,40 @@ class World:
                 extra["availableContexts"] = routing.recent_contexts(
                     self.db, m, peers.difference(fixed)
                 )
+        if is_user and kind == "owner_query":
+            if candidate := address_book.candidate(self, m):
+                extra["contact_candidate"] = candidate
         if is_user and kind != "owner_query":
             extra["private_goal"] = self.db.execute(
                 "SELECT request FROM tasks WHERE id=? AND owner=?", (m["task"], name)
             ).fetchone()[0]
-        if self.backend == "fixture" and (own or (is_user and kind != "owner_query")):
-            extra.update(demo.progress(self.db, m, own))
+        if is_user and actor.get("user_journal"):
+            extra["user_journal"] = True
+            # Relevance uses the goal, never the delivery about to be tested.
+            extra["recalled_memory"] = recall.search(
+                self.db,
+                name,
+                "main",
+                False,
+                extra.get("private_goal", ""),
+                limit=3,
+                exclude=extra["private_memory"],
+            )
+        if independent:
+            key = self.db.execute(
+                "SELECT request FROM tasks WHERE id=? AND owner=?", (m["task"], name)
+            ).fetchone()[0]
+            extra["initiative"] = dict(id=key, goal=actor["projects"][key]["goal"])
+        if self.backend == "fixture" and (
+            own or independent or (is_user and kind != "owner_query")
+        ):
+            extra.update(demo.progress(self.db, m, own or independent))
         if original:
             if original["contextId"] != extra["session"]["contextId"]:
                 raise ValueError("Request does not belong to this session")
             extra["original_request"] = original
+            if creator := address_book.incoming_creator(self, name, original["src"]):
+                extra["incoming_creator"] = creator
         if own:
             extra["owner_consultations"] = [
                 dict(r)
@@ -310,7 +401,11 @@ class World:
             role=actor["kind"],
             identity=actor["identity"],
             contacts={
-                n: self.agents[n]["identity"]
+                # A saved card must not reveal private role instructions or
+                # additional service IDs mentioned in those instructions.
+                n: address_book.card(self, n)["description"]
+                if name in self.initial_contacts
+                else self.agents[n]["identity"]
                 for n in contacts
                 if n in self.agents and self.agents[n]["kind"] != "user"
             },
@@ -331,7 +426,17 @@ class World:
     async def commit(self, m, v, result):
         a, usage = result
         dst, body = a["to"], a["text"]
-        if dst not in v["targets"] or not isinstance(body, str) or not body.strip():
+        targets = v["targets"]
+        if m["dst"] in self.initial_contacts and dst in self.ips:
+            # The driver gets a copy of the original view. A tool can change the
+            # saved peers during this turn. Reauthorize from the database while
+            # preserving the original input and the inbound reply exception.
+            targets = self.view(m)["targets"]
+        if (
+            dst not in targets
+            or not isinstance(body, str)
+            or (not body.strip() and dst != "silent")
+        ):
             raise ValueError(f"invalid action {m['id']} -> {dst}")
         name, task, owner = m["dst"], m["task"], m["owner"]
         original = v.get("original_request")
@@ -351,6 +456,9 @@ class World:
             and routing.creates_cycle(self.db, self.lane(m), (dst, self.ips[name]))
         ):
             dst, body = original["src"], "请求会形成循环等待，无法继续转交。"
+        outcome = a.get("outcome")
+        if dst != "done" or name not in self.pa or outcome not in user_prompt.OUTCOMES:
+            outcome = None
         seq = self.db.execute(
             "INSERT INTO turns(msg,actor,task,owner,tick,inputs,action,usage,completed) VALUES(?,?,?,?,?,?,?,?,?)",
             (
@@ -359,12 +467,26 @@ class World:
                 task,
                 owner,
                 self.tick,
-                dumps(dict(v, history=[x["seq"] for x in v["history"]])),
+                # A live demo only needs the recalled notes to continue the script.
+                dumps(
+                    {"recalled_memory": v["recalled_memory"]}
+                    if "recalled_memory" in v
+                    else {}
+                )
+                if self.path is None
+                else dumps(dict(v, history=[x["seq"] for x in v["history"]])),
                 dumps(
                     dict(
                         to=dst,
                         text=body,
+                        **({"outcome": outcome} if outcome else {}),
                         **({"contextId": requested} if requested else {}),
+                        **(
+                            {"save_contact": a["save_contact"]}
+                            if v.get("contact_candidate")
+                            and isinstance(a.get("save_contact"), bool)
+                            else {}
+                        ),
                     )
                 ),
                 dumps(usage),
@@ -372,14 +494,23 @@ class World:
             ),
         ).lastrowid
         self.db.execute("UPDATE inbox SET processed=? WHERE id=?", (seq, m["id"]))
-        if name in self.ips or v["session"]["through_seq"]:
+        if dst == "done" and "initiative" in v and not a.get("private_note"):
+            a = dict(a, private_note=body)
+        if self.backend == "model":
+            call_trace.resolve(self.db, m["id"], turn=seq)
+        journal = v.get("user_journal", False)
+        if name in self.ips or journal or v["session"]["through_seq"]:
             sessions.save(
                 self.db,
                 name,
                 m["thread"] or m["channel"],
                 v["session"],
                 seq,
-                a if name in self.ips else {},
+                a
+                if name in self.ips
+                else {"private_note": a.get("private_note")}
+                if journal
+                else {},
                 self.shared(name),
             )
         if original and m["kind"] == "reply":
@@ -401,6 +532,8 @@ class World:
             )
         elif m["kind"] == "owner_query":
             d = self.send(task, name, dst, body, "decision", m["reply"])
+            if a.get("save_contact") is True and v.get("contact_candidate"):
+                address_book.approve(self, m, d)
             self.db.execute(
                 "UPDATE consultations SET decision=? WHERE question=?", (d, m["id"])
             )
@@ -417,6 +550,9 @@ class World:
                 task, "system", self.pa[owner], "请继续处理。", "continue", m["id"]
             )
         elif dst == "done":
+            observations.log(
+                self.db, task, m["id"], name, "done", name=outcome, instant=True
+            )
             self.db.execute(
                 "UPDATE tasks SET finished=1,closed=? WHERE id=?", (time.time(), task)
             )
@@ -427,8 +563,20 @@ class World:
         elif dst == "wait":
             return
         elif dst in tools.OWNER_TOOLS:
+            started = time.time()
             observation = tools.owner_result(dst, body, self.agents[name])
+            observations.log(
+                self.db,
+                task,
+                m["id"],
+                name,
+                "tool",
+                name=dst,
+                started=started,
+                instant=True,
+            )
             self.send(task, dst, name, observation, "tool", m["id"])
+            self.activity.completed_tool(name, m["id"], dst)
         elif original:
             if dst == original["src"]:
                 await protocol.finish(self, original["id"], body)
@@ -438,16 +586,23 @@ class World:
                     "INSERT INTO delegates(child,parent,agent,peer) VALUES(?,?,?,?)",
                     (child, original["id"], name, m["channel"]),
                 )
-        elif name == owner or dst == owner:
+        elif owner in self.pa and (name == owner or dst == owner):
             self.send(task, name, dst, body, "dialogue", m["id"])
         else:
             await protocol.submit(self, m, dst, body, requested)
             self.send(
-                task, "system", name, "已发出，可继续工作或等待。", "continue", m["id"]
+                task,
+                "system",
+                name,
+                "Request sent. Continue or wait."
+                if "initiative" in v
+                else "已发出，可继续工作或等待。",
+                "continue",
+                m["id"],
             )
 
         if (
-            name == self.pa[owner]
+            name == self.pa.get(owner)
             and m["channel"] == "main"
             and (dst in self.ips or dst in tools.OWNER_TOOLS)
         ):
@@ -466,12 +621,55 @@ class World:
                     "check_in",
                 )
 
-    def release(self, continuous):
-        """Only reveal a user's next assignment when their current task ends."""
+    def users_pending(self):
+        """An agenda position advances on dispatch, not on completion."""
+        if self.db.execute("SELECT 1 FROM incoming LIMIT 1").fetchone():
+            return True
+        if any(
+            owner in self.pa
+            for (owner,) in self.db.execute("SELECT owner FROM tasks WHERE finished=0")
+        ):
+            return True
+        return any(
+            user in self.pa and position < len(self.plans[user])
+            for user, position in self.db.execute("SELECT owner,position FROM agenda")
+        )
+
+    def completed(self):
+        return (
+            not self.users_pending()
+            and not self.db.execute(
+                "SELECT 1 FROM tasks WHERE finished=0 LIMIT 1"
+            ).fetchone()
+        )
+
+    def retire_repeats(self):
+        # Old controllers could already have dispatched a second pass. Keep its
+        # raw trace, but distinguish exclusion (NULL) from a user's 'done' (1).
+        for owner, pos in self.db.execute(
+            "SELECT owner,position FROM agenda"
+        ).fetchall():
+            if owner not in self.pa or pos <= len(self.plans[owner]):
+                continue
+            task = f"{owner}-{pos:06d}"
+            changed = self.db.execute(
+                "UPDATE tasks SET finished=NULL, closed=? WHERE id=? AND owner=? AND finished=0",
+                (time.time(), task, owner),
+            ).rowcount
+            if changed:
+                observations.log(
+                    self.db, task, None, owner, "excluded", name="repeat", instant=True
+                )
+
+    def release(self, continuous, *, experiment=False):
+        """One unfinished root per initiator. External requests run separately."""
+        # Autonomous agents keep working during user tasks. Once all users
+        # finish, drain already opened projects, without starting another.
+        research_open = not experiment or self.users_pending()
         for u, pos, when in self.db.execute(
             "SELECT * FROM agenda ORDER BY owner"
         ).fetchall():
-            if u in self.paused:
+            if u in self.paused or (u not in self.pa and not research_open):
                 continue
             if self.db.execute(
                 "SELECT 1 FROM tasks WHERE owner=? AND finished=0", (u,)
@@ -481,7 +679,7 @@ class World:
                 "SELECT id,request FROM incoming WHERE owner=? ORDER BY id LIMIT 1",
                 (u,),
             ).fetchone()
-            plan = self.agents[u].get("agenda", [])
+            plan = self.plans[u]
             if ticket:
                 self._add(
                     dict(
@@ -491,16 +689,18 @@ class World:
                     )
                 )
                 self.db.execute("DELETE FROM incoming WHERE id=?", (ticket[0],))
-            elif plan and when <= time.time() and (continuous or pos < len(plan)):
-                self._add(
-                    dict(id=f"{u}-{pos + 1:06d}", user=u, request=plan[pos % len(plan)])
-                )
+            elif plan and (
+                continuous or pos < len(plan) or (experiment and u not in self.pa)
+            ):
+                if when > time.time() and (continuous or experiment or u in self.pa):
+                    continue
+                self._start(f"{u}-{pos + 1:06d}", u, plan[pos % len(plan)])
                 self.db.execute(
                     "UPDATE agenda SET position=position+1 WHERE owner=?", (u,)
                 )
 
     def _dispatch(self, decide, capacity):
-        """Reserve one slot per channel. The owner channel has its own slot."""
+        """Reserve one slot per channel. Local work has its own slot."""
 
         async def invoke(view):
             return await decide(json.loads(dumps(view)))
@@ -520,25 +720,46 @@ class World:
             if m["kind"] == "request" and m["sdk_id"]:
                 with self.db:
                     protocol.mark_working(self.db, m)
+            if m["kind"] in observations.MESSAGE_KINDS:
+                with self.db:
+                    self.db.execute(
+                        "UPDATE observations SET ended=? WHERE msg=? AND kind='message' AND ended IS NULL",
+                        (time.time(), m["id"]),
+                    )
             view = self.view(m)
+            self.activity.start(m, view, self.backend)
             self.active[lane] = (m, view, asyncio.create_task(invoke(view)))
 
     def _has_work(self):
         if self.db.execute("SELECT 1 FROM tasks WHERE finished=0").fetchone():
             if not self.db.execute(
-                "SELECT 1 FROM inbox WHERE processed IS NULL"
+                "SELECT 1 FROM inbox i JOIN tasks t ON t.id=i.task WHERE t.finished=0 AND i.processed IS NULL"
             ).fetchone():
                 raise RuntimeError("stalled task")
             return True
         return any(
-            pos < len(self.agents[u].get("agenda", []))
+            pos < len(self.plans[u])
             for u, pos in self.db.execute("SELECT owner, position FROM agenda")
         )
 
-    async def run(self, decide, limit=None, workers=8, continuous=False, stop=None):
+    async def run(
+        self,
+        decide,
+        limit=None,
+        workers=8,
+        continuous=False,
+        stop=None,
+        *,
+        experiment=False,
+    ):
         """Stop accepting work at the budget and drain all in-flight calls."""
         if workers < 1 or (limit is not None and limit < 0):
             raise ValueError("invalid budget")
+        if experiment:
+            if continuous:
+                raise ValueError("Choose either continuous or single-pass operation")
+            with self.db:
+                self.retire_repeats()
         active = self.active
         done = 0
         stop = stop or asyncio.Event()
@@ -550,10 +771,14 @@ class World:
                 )
                 if not draining:
                     with self.db:
-                        self.release(continuous)
+                        self.release(continuous, experiment=experiment)
                     self._dispatch(decide, capacity)
                 if not active:
-                    if draining or (not continuous and not self._has_work()):
+                    if draining or (
+                        self.completed()
+                        if experiment
+                        else not continuous and not self._has_work()
+                    ):
                         break
                     await asyncio.sleep(0.1)
                     continue
@@ -568,15 +793,29 @@ class World:
                 )
                 for m, v, future in ready:
                     del active[self.lane(m)]
+                    self.activity.finish(m["id"])
+                    if not future.cancelled() and isinstance(
+                        future.exception(), DispatchStopped
+                    ):
+                        # No new request was dispatched. Leave this inbox entry
+                        # pending, and retain any earlier tool results for resume.
+                        with self.db:
+                            self.db.execute(
+                                """UPDATE model_calls SET status='paused'
+                                WHERE msg=? AND status='returned' AND turn IS NULL""",
+                                (m["id"],),
+                            )
+                        continue
                     self.tick += 1
                     done += 1
                     try:
                         result = future.result()
-                        with self.db:
-                            await self.commit(m, v, result)
-                            self.db.execute(
-                                "DELETE FROM failures WHERE msg=?", (m["id"],)
-                            )
+                        async with self.write_lock:
+                            with self.db:
+                                await self.commit(m, v, result)
+                                self.db.execute(
+                                    "DELETE FROM failures WHERE msg=?", (m["id"],)
+                                )
                     except (
                         RuntimeError,
                         ValueError,
@@ -585,9 +824,24 @@ class World:
                         KeyError,
                         TypeError,
                     ) as err:
-                        if not continuous:
+                        if self.backend == "model":
+                            with self.db:
+                                call_trace.resolve(
+                                    self.db, m["id"], error=type(err).__name__
+                                )
+                        if not (continuous or experiment):
                             raise
                         storage.record_failure(self.db, m["id"], err)
+                        with self.db:
+                            observations.log(
+                                self.db,
+                                m["task"],
+                                m["id"],
+                                m["dst"],
+                                "retry",
+                                instant=True,
+                                error=type(err).__name__,
+                            )
                         print("retry", m["id"], type(err).__name__, flush=True)
         finally:
             for _, _, f in active.values():
@@ -596,6 +850,7 @@ class World:
                 *(f for _, _, f in active.values()), return_exceptions=True
             )
             active.clear()
+            self.activity.live.clear()
         return done
 
     def snapshot(self, path):

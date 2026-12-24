@@ -40,7 +40,9 @@ class ServiceTest(unittest.TestCase):
                 self.fail("queue did not advance")
 
             proc = subprocess.Popen(
-                cmd("start", "--backend", "fixture"), stdout=subprocess.PIPE, text=True
+                cmd("start", "--backend", "fixture", "--continuous"),
+                stdout=subprocess.PIPE,
+                text=True,
             )
             try:
                 until_done(2)

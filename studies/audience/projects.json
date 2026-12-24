@@ -1,0 +1,83 @@
+{
+  "gallery": {
+    "title": "河岸摄影展",
+    "name": "沈梅",
+    "role": "摄影展当班负责人",
+    "preference": "你要给现场同事发语音。希望先知道谁几点做什么，再听原因。上次有人把建议时间当成硬性截止，你很在意两者的区别。",
+    "domain": [
+      "以前只负责观众登记，没排过布展流程。",
+      "在其他场馆排过十多场展。"
+    ],
+    "history": [
+      "今天刚接手，只拿到展名，没听过这次的场地安排，也没见过旧通知。",
+      "参加了上周的筹备会。知道旧通知写的是西门、大家说的‘进馆’指人过门而非货到展厅。会上还没定最终路线。"
+    ],
+    "sources": {
+      "records": "Gallery. Last week's circulated note says West Gate. The signed booking is for Hall 2. In last week's minutes, entry meant people crossing a gate, not delivery to the hall.",
+      "rules": "Gallery. West Gate is now staff only. Equipment must use East Gate. Inspection must finish by 09:30 inclusive. Finishing ten minutes earlier is recommended only. Inspection follows installation.",
+      "operations": "Gallery. East Gate admits equipment from 08:15. Transport from that gate to Hall 2 takes 10 minutes, then installation takes 40 minutes, then inspection takes 15 minutes. No overlap. A second crew can reduce installation to 25 minutes, subject to approval. No approval is recorded."
+    },
+    "tasks": [
+      "河岸摄影展明早要进设备，我该让司机走哪边？旧消息还算数吗？",
+      "司机想尽量晚到。按正常人手，他最迟几点到门口才来得及？",
+      "我想让现场留足场馆建议的余量。按刚才那条路线，最早能进的时候就进去，够吗？",
+      "车队刚回复，只能八点半到门口。照原来的人手会有什么后果？接下来按这个到达时间算。",
+      "听说能多叫一组人。按车队刚报的时间，能不能答应现场按时完成，还得确认什么？",
+      "增援刚被拒了，司机倒是愿意提前五分钟。给我一段能直接转告现场的话，把入口和时间都说清楚。"
+    ]
+  },
+  "trial": {
+    "title": "书目检索试用",
+    "name": "周岚",
+    "role": "检索产品试用负责人",
+    "preference": "你要在例会上回答追问。喜欢先听建议，再听数据来自哪里。上次有人把小范围结果说成全体表现，你希望能说清证据的边界。",
+    "domain": [
+      "此前主要跟进客户反馈，没做过分组评估。",
+      "给别的产品做过对照测试。"
+    ],
+    "history": [
+      "今天第一次参加这个项目，以前没看过试用日报，不知道团队对成功的约定。",
+      "参加过启动会，记得日报按每次请求统计，而试用会关心每个人第一次能否找到书。没见过本轮数据。"
+    ],
+    "sources": {
+      "records": "Trial. Daily dashboard reports 99 successes in 110 searches including retries. First search per person in the same pilot: 73 of 80 returning readers and 12 of 20 new readers succeeded. These groups are disjoint. The previous version succeeded for 80 of 100 people on their first search.",
+      "rules": "Trial. For full release use first searches only. Require at least 85% overall AND at least 70% for new readers. For a limited returning-reader pilot require at least 85% in returning readers alone. Recalculate on pooled unique people when new data arrive.",
+      "operations": "Trial. The platform can restrict access to returning readers. A planned follow-up can recruit ten new readers. It has not happened yet. Only verified first searches from distinct additional readers may enter the release review."
+    },
+    "tasks": [
+      "日报说检索试用有九成成功。这个数能直接拿去开上线会吗？",
+      "按开会真正该看的数字，新版比旧版高了多少？",
+      "这周先给哪些读者用比较稳妥？帮我弄清楚规则允不允许，系统能不能做到。",
+      "如果按原计划补测，最少要有几个人第一次就找到书，才能达到全面开放条件？",
+      "补测做完了，十位都是没参加过的新读者，九位第一次就找到了。现在能全面开放吗？",
+      "刚发现补测里有一位成功的人其实参加过首轮，把他这次的记录剔除。我要怎么在会上更正之前的说法？"
+    ]
+  },
+  "print": {
+    "title": "社区读本加印",
+    "name": "林涛",
+    "role": "社区读本发行负责人",
+    "preference": "你要把方案写进采购单。想比较不同方案的数量、总价和无法保证的事项。上次报价遗漏运费，你会在意钱到底包到哪一步。",
+    "domain": [
+      "以前只做内容校对，第一次跟印厂下单。",
+      "常给其他刊物询价。"
+    ],
+    "history": [
+      "今天刚接这个项目，没参加清点，不清楚台账上的册数包含哪些用途。",
+      "上次帮忙清点过，知道台账把留档样书也算进库存，留档样书不能送出去。不知道最新数量和报价。"
+    ],
+    "sources": {
+      "records": "Print. Current inventory lists 46 copies, including 16 archive copies. Each of 12 reading rooms requested 12 copies. No other free stock exists.",
+      "rules": "Print. Archive copies cannot be distributed. Budget is 500 yuan inclusive of shipping. All reading rooms must receive their full requested quantity. Excess new copies may be kept.",
+      "operations": "Print. Choose a single printer per order. North sells packs of 30 copies at 110 yuan per pack plus 40 yuan shipping per order. South prints any exact integer quantity from 100 copies at 4 yuan each, shipping included. Both can deliver this week. No other fees."
+    },
+    "tasks": [
+      "社区读本这周要发给各阅览室。库里还有一批，我到底还缺多少册？",
+      "两家印厂分别该怎么下单？照现在的需求，哪家到手更便宜？",
+      "南厂暂停接单了，这周都不接。剩下那家能在预算内办完吗？多出来的够不够再给一间阅览室？",
+      "现在真的多了一间，数量和前面每间一样。按最新情况，原预算还差多少？",
+      "有人提议动用留档那批来省钱。要是坚持原来的规定，最多能供应几间？",
+      "预算获批增加一百元，新增的阅览室照旧要。帮我把最终下单数量、到手总价和发完还剩多少整理一下，留档单列。"
+    ]
+  }
+}

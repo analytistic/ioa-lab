@@ -8,22 +8,36 @@ import random
 import signal
 import threading
 import time
-from collections import Counter
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from transport import configured
 
+from . import inspection, observations, social, workspace
 from .drivers import for_world
+from .experiments import ExperimentError, Experiments
+from .models import Catalog, check_id
+from .rate import ModelRate
 from .routing import identifiers
+from .scenario import dashboard_scenario
 from .world import World
+
+# A dispatched model call should not wait in a second, smaller executor queue.
+WORKERS = 48
 
 
 class Controller:
-    def __init__(self, directory, config):
+    def __init__(self, directory, config, *, catalog=None):
         self.directory = Path(directory)
         self.config = config
         self.worlds = {}
+        self.experiments = Experiments(self.directory)
+        self.catalog = catalog or Catalog(self.directory)
+        self.model_id = None
+        self.overrides = {}
         self.mode = "fixture"
         self.task = None
         self.error = ""
@@ -31,17 +45,72 @@ class Controller:
         self.elapsed = Counter()
         self.load(self.mode)
 
+    @property
+    def view_id(self):
+        return self.model_id if self.mode == "model" else "fixture"
+
     def load(self, mode):
-        if mode not in ("fixture", "model"):
+        if mode == "fixture":
+            if mode not in self.worlds:
+                self.worlds[mode] = World(None, self.config, backend=mode)
+            self.mode = mode
+            self.w = self.worlds[mode]
+            self.error = ""
+        elif mode == "model":
+            self.select(self.model_id or next(reversed(self.experiments.items), None))
+        else:
             raise ValueError("模式无效")
-        if mode not in self.worlds:
-            path = self.directory / (mode + ".db")
-            self.worlds[mode] = World(
-                path, None if path.exists() else self.config, backend=mode
+
+    def select(self, key):
+        if key is None:
+            key, w = self.experiments.create(self.config)
+        elif self.model_id == key:
+            w = self.worlds["model"]
+        else:
+            w = self.experiments.open(key)
+        if w.rate is None:
+            w.rate = ModelRate(w.db)
+        w.catalog = self.catalog
+        if not w.config.get("model") and self.catalog.default():
+            w.config["model"] = self.catalog.default()
+            with w.db:
+                w.db.execute(
+                    "INSERT OR IGNORE INTO default_model VALUES(1,?)",
+                    (w.config["model"],),
+                )
+        if self.model_id and self.model_id != key:
+            previous = self.worlds["model"]
+            self.overrides[self.model_id] = (
+                previous.paused.copy(),
+                {n: previous.agents[n]["max_parallel_ips"] for n in previous.ips},
             )
-        self.mode = mode
-        self.w = self.worlds[mode]
+            previous.close()
+        if key in self.overrides:
+            w.paused, capacities = self.overrides.pop(key)
+            for n, value in capacities.items():
+                w.agents[n]["max_parallel_ips"] = value
+        self.mode = "model"
+        self.model_id = key
+        self.w = self.worlds["model"] = w
+        self.elapsed["model"] = self.experiments.items[key]["elapsed"]
         self.error = ""
+
+    def delete(self, key):
+        current = key == self.model_id
+        self.experiments.delete(key, self.worlds.get("model") if current else None)
+        self.overrides.pop(key, None)
+        if current:
+            self.worlds.pop("model")
+            self.model_id = None
+            if self.mode == "model":
+                self.load("fixture")
+                if self.experiments.items:
+                    # A remaining database may be running in the CLI. In that
+                    # case the deletion still succeeded and the demo is safe.
+                    try:
+                        self.select(next(reversed(self.experiments.items)))
+                    except ExperimentError:
+                        pass
 
     async def run(self, decide):
         async def turn(v):
@@ -54,28 +123,188 @@ class Controller:
             return await decide(v)
 
         try:
-            await self.w.run(turn, workers=48, continuous=True, stop=self.stop)
+            await self.w.run(turn, workers=WORKERS, experiment=True, stop=self.stop)
         except Exception as e:
             self.error = type(e).__name__
         finally:
             self.elapsed[self.mode] += time.monotonic() - self.started
             self.started = None
             self.task = None
+            if self.mode == "model":
+                self.experiments.save_time(self.model_id, self.elapsed["model"])
+                # Recompute from durable rows, including attempts before a restart.
+                try:
+                    final = self.report()
+                    with self.w.db:
+                        self.w.db.execute(
+                            "INSERT OR REPLACE INTO final_report VALUES(1,?)",
+                            (json.dumps(final, ensure_ascii=False),),
+                        )
+                except Exception as exc:
+                    self.error = type(exc).__name__
+
+    def models(self):
+        default = self.w.config.get("model") or self.catalog.default()
+        return {n: a.get("model") or default for n, a in self.w.agents.items()}
+
+    def ready(self):
+        if not self.catalog.saved and not self.catalog.defaults:
+            return configured()
+        if self.mode != "model":
+            return self.catalog.ready([self.catalog.default()])
+        return self.catalog.ready(self.models().values())
+
+    def assign_model(self, actors, model):
+        check_id(model)
+        if not self.catalog.get(model).enabled:
+            raise ExperimentError("该模型已关闭，请在全局配置中启用")
+        current = self.models()
+        changed = [actor for actor in actors if current[actor] != model]
+        with self.w.db:
+            for actor in changed:
+                observations.log(
+                    self.w.db, None, None, actor, "model", name=model, instant=True
+                )
+        for actor in changed:
+            self.w.agents[actor]["model"] = model
+
+    def configure_model(self, data):
+        name = data.get("model")
+        check_id(name)
+        assigned = self.models() if self.mode == "model" else {}
+        affected = [n for n, model in assigned.items() if model == name]
+        replacement = data.get("replacement")
+        if not data.get("enabled") and affected and (self.task or replacement):
+            available = {
+                p["model"]
+                for p in self.catalog.profiles(assigned.values())
+                if p["enabled"] and p["has_key"] and p["model"] != name
+            }
+            if replacement not in available:
+                raise ExperimentError("当前有节点使用该模型，关闭前请选择替代模型")
+        if data.get("apply_all") and (not data.get("enabled") or self.mode != "model"):
+            raise ExperimentError("请先选择模型实验并启用模型")
+        self.catalog.save(data)
+        if self.mode != "model":
+            return
+        if not self.w.config.get("model") and self.catalog.default():
+            default = self.catalog.default()
+            with self.w.db:
+                self.w.db.execute(
+                    "INSERT OR IGNORE INTO default_model VALUES(1,?)", (default,)
+                )
+            self.w.config["model"] = default
+        if data.get("apply_all"):
+            self.assign_model(assigned, name)
+        elif not data["enabled"] and replacement and affected:
+            self.assign_model(affected, replacement)
+
+    def report(self):
+        report = inspection.report(self.w.db)
+        if self.w.config.get("social"):
+            report["social"] = social.stats(self.w.db)
+        return dict(
+            report,
+            view=self.view_id,
+            elapsed_sec=int(
+                self.elapsed[self.mode]
+                + (time.monotonic() - self.started if self.started else 0)
+            ),
+            active=bool(self.task),
+            completed=self.w.completed(),
+            node_models=self.models() if self.mode == "model" else {},
+            labels={n: a.get("label", n) for n, a in self.w.agents.items()},
+            users=list(self.w.pa),
+            rpm=self.w.rate.limit if self.w.rate else None,
+            docker_enabled=os.getenv("IOA_DOCKER") == "1" and self.mode == "model",
+            docker_tools=list(workspace.TOOLS),
+            running_containers=None,
+        )
+
+    async def inspect(self, params):
+        if params.get("view") != self.view_id:
+            raise ExperimentError("实验已切换，请重新打开")
+        async with self.w.write_lock:
+            if params.get("view") != self.view_id:
+                raise ExperimentError("实验已切换，请重新打开")
+            if params["kind"] == "social":
+                if not self.w.config.get("social"):
+                    raise ExperimentError("本实验未启用社区")
+                return dict(view=self.view_id, **social.inspect(self.w.db, params))
+            if params["kind"] != "report":
+                return dict(view=self.view_id, **inspection.read(self.w.db, params))
+            result = self.report()
+            path = self.w.path
+        # Never hold the dispatch lock during container inspection.
+        if result["docker_enabled"]:
+            result["running_containers"] = await asyncio.to_thread(
+                workspace.live_containers, path
+            )
+        if result["view"] != self.view_id:
+            raise ExperimentError("实验已切换，请重新打开")
+        return result
 
     def control(self, data):
         op = data["op"]
-        if op == "mode" and not self.task:
+        if data.get("view", self.view_id) != self.view_id:
+            raise ExperimentError("其他页面已切换实验，请核对当前实验")
+        if self.task and op in ("mode", "create", "select", "delete"):
+            raise ExperimentError("请先结束正在运行的实验")
+        if op == "create":
+            self.select(None)
+        elif op == "select":
+            key = data.get("id")
+            if not isinstance(key, str):
+                raise ExperimentError("请选择实验")
+            self.select(key)
+        elif op == "delete":
+            key = data.get("id")
+            if not isinstance(key, str) or data.get("confirm") != key:
+                raise ExperimentError("请确认要删除的实验 ID")
+            self.delete(key)
+        elif op == "mode" and not self.task:
             self.load(data["mode"])
+        elif op == "node_model":
+            if self.mode != "model" or data.get("view") != self.view_id:
+                raise ExperimentError("请先选择模型实验")
+            actor = data.get("node")
+            model = data.get("value")
+            if actor not in self.w.agents:
+                raise ExperimentError("请选择有效的节点")
+            self.assign_model([actor], model)
+        elif op == "model_profile":
+            if data.get("view") != self.view_id:
+                raise ExperimentError("请重新打开模型配置")
+            self.configure_model(data)
+        elif op == "rpm":
+            if self.w.rate is None or data.get("view") != self.view_id:
+                raise ExperimentError("请先选择模型实验")
+            try:
+                self.w.rate.set_limit(data.get("value"))
+            except ValueError as exc:
+                raise ExperimentError("RPM 上限须为 10 至 240 之间的 5 的倍数") from exc
         elif op == "start" and not self.task:
-            if self.mode == "model" and not configured():
-                raise ValueError("Model is not configured")
+            if self.w.completed():
+                if self.mode == "model":
+                    raise ExperimentError("本实验已完成，请新建实验")
+                self.w.close()
+                self.elapsed["fixture"] = 0
+                self.w = self.worlds["fixture"] = World(
+                    None, self.config, backend="fixture"
+                )
+            if self.mode == "model" and not self.ready():
+                raise ExperimentError("请检查各节点的模型是否已启用并配置密钥")
             decide = for_world(self.w)
+            if self.w.rate is not None:
+                self.w.rate.start()
             self.stop = asyncio.Event()
             self.error = ""
             self.started = time.monotonic()
             self.task = asyncio.create_task(self.run(decide))
         elif op == "stop" and self.task:
             self.stop.set()
+            if self.w.rate is not None:
+                self.w.rate.stop()
         elif op in ("pause", "capacity"):
             name = data["node"]
             a = self.w.agents[name]
@@ -97,23 +326,34 @@ class Controller:
         w = self.w
         db = w.db
         busy = Counter(k[0] for k in w.active)
+        activity = w.activity.snapshot()
         waiting = dict(
             db.execute(
-                "SELECT dst,count(*) FROM inbox WHERE processed IS NULL GROUP BY dst"
+                "SELECT i.dst,count(*) FROM inbox i JOIN tasks t ON t.id=i.task WHERE t.finished=0 AND i.processed IS NULL GROUP BY i.dst"
             )
         )
-        failures = dict(
-            db.execute(
-                "SELECT dst,count(*) FROM failures JOIN inbox ON msg=id GROUP BY dst"
+        retries = defaultdict(list)
+        for row in db.execute("""
+            SELECT i.dst,f.msg,f.attempts,f.error FROM failures f
+            JOIN inbox i ON f.msg=i.id JOIN tasks t ON t.id=i.task
+            WHERE t.finished=0 AND i.processed IS NULL ORDER BY f.msg
+        """):
+            retries[row["dst"]].append(
+                dict(msg=row["msg"], attempts=row["attempts"], error=row["error"])
             )
-        )
-        progress = dict(db.execute("SELECT owner,position FROM agenda"))
+        progress = {r["owner"]: r for r in db.execute("SELECT * FROM agenda")}
         current = dict(db.execute("SELECT owner,request FROM tasks WHERE finished=0"))
+        completed = dict(
+            db.execute(
+                "SELECT owner,count(*) FROM tasks WHERE finished=1 GROUP BY owner"
+            )
+        )
         awaiting = dict(
             db.execute(
                 "SELECT agent,count(*) FROM consultations WHERE decision IS NULL GROUP BY agent"
             )
         )
+        users_pending = w.users_pending()
         nodes = []
         for name, a in w.agents.items():
             node = dict(
@@ -128,7 +368,7 @@ class Controller:
                 lan=w.directory.lan.get(name),
                 gateway=w.directory.exits.get(w.directory.lan.get(name)),
                 published=name in w.directory.services,
-                contacts=w.directory.contacts(name) if name in w.ips else [],
+                contacts=w.contacts(name) if name in w.ips else [],
                 delegating=db.execute(
                     "SELECT count(*) FROM delegates WHERE agent=? AND closed IS NULL",
                     (name,),
@@ -136,24 +376,63 @@ class Controller:
                 owner=a.get("owner"),
                 paused=name in w.paused,
                 active=busy[name],
+                activity=activity[name],
+                last_tool=w.activity.last_tool.get(name),
                 capacity=a["max_parallel_ips"] if name in w.ips else 1,
-                owner_active=(name, "main") in w.active and name in w.ips,
+                owner_active=(name, "main") in w.active and a["kind"] == "personal",
                 shared_memory=w.shared(name),
                 awaiting_owner=awaiting.get(name, 0),
                 remote_active=busy[name] - int((name, "main") in w.active),
                 queue=max(0, waiting.get(name, 0) - busy[name]),
-                failed=failures.get(name, 0),
+                failed=len(retries[name]),
+                retries=retries[name],
             )
+            if name in w.initial_contacts:
+                node["initial_contacts"] = sorted(w.initial_contacts[name])
             if name in progress:
-                node.update(
-                    agenda=a["agenda"],
-                    current=current.get(name),
-                    done=progress[name] - int(name in current),
-                )
+                pos = progress[name]["position"]
+                done = pos - int(name in current)
+                if name in w.pa:
+                    node.update(
+                        agenda=w.plans[name],
+                        current=current.get(name),
+                        done=completed.get(name, 0),
+                    )
+                else:
+                    projects = a["projects"]
+                    last = db.execute(
+                        """SELECT json_extract(action,'$.text') FROM turns
+                           WHERE actor=? AND owner=? AND json_extract(action,'$.to')='done'
+                           ORDER BY seq DESC LIMIT 1""",
+                        (name, name),
+                    ).fetchone()
+                    node["initiative"] = dict(
+                        topics=[p["title"] for p in projects.values()],
+                        current=projects[current[name]]["title"]
+                        if name in current
+                        else None,
+                        next=projects[w.plans[name][pos % len(projects)]]["title"]
+                        if users_pending
+                        else None,
+                        next_at=None if name in current else progress[name]["next_at"],
+                        active=(name, "main") in w.active,
+                        done=done,
+                        report=last[0] if last else None,
+                    )
+                    # Self-directed work does not consume an inbound request slot.
+                    node["queue"] = max(
+                        0,
+                        db.execute(
+                            "SELECT count(*) FROM inbox i JOIN tasks t ON t.id=i.task WHERE t.finished=0 AND i.dst=? AND i.processed IS NULL AND i.channel!='main'",
+                            (name,),
+                        ).fetchone()[0]
+                        - node["remote_active"],
+                    )
             nodes.append(node)
         visible = " FROM inbox WHERE kind IN ('request','reply','dialogue','clarify','owner_query','decision')"
         fields = (
-            "SELECT id,src,dst,body,created,task,kind,reply,exchange,sdk_id" + visible
+            "SELECT id,src,dst,body,created,task,kind,reply,exchange,sdk_id, (SELECT owner FROM tasks WHERE tasks.id=inbox.task) initiator"
+            + visible
         )
         if since < 0:
             events = list(
@@ -165,12 +444,29 @@ class Controller:
             ).fetchall()
         return dict(
             protocol="A2A 1.0",
+            social_map=social.map_activity(db) if w.config.get("social") else None,
+            social=db.execute(
+                "SELECT coalesce(max(id),0) FROM social_actions"
+            ).fetchone()[0]
+            if w.config.get("social")
+            else None,
             context_policy=w.config.get("context_policy", "peer"),
             mode=self.mode,
-            ready=configured(),
+            experiment=self.model_id if self.mode == "model" else None,
+            experiments=list(reversed(self.experiments.items.values())),
+            models=self.models() if self.mode == "model" else {},
+            default_model=self.w.config.get("model") or self.catalog.default(),
+            docker_enabled=self.mode == "model" and os.getenv("IOA_DOCKER") == "1",
+            rpm=w.rate.state() if w.rate is not None else None,
+            profiles=self.catalog.profiles(
+                self.models().values() if self.mode == "model" else ()
+            ),
+            ready=self.ready(),
             status=("stopping" if self.stop.is_set() else "running")
             if self.task
             else "idle",
+            completed=not users_pending and not current,
+            settling=not users_pending and bool(current),
             error=self.error,
             elapsed=int(
                 self.elapsed[self.mode]
@@ -190,9 +486,16 @@ class Controller:
             messages=db.execute("SELECT count(*)" + visible).fetchone()[0],
         )
 
-    async def request(self, data, since):
+    async def request(self, data, since, view=None):
+        previous = self.view_id
         if data is not None:
-            self.control(data)
+            if data.get("op") in ("rpm", "node_model", "model_profile"):
+                async with self.w.write_lock:
+                    self.control(data)
+            else:
+                self.control(data)
+        if previous != self.view_id or (view is not None and view != self.view_id):
+            since = -1
         return self.state(since)
 
 
@@ -200,13 +503,17 @@ async def main():
     p = argparse.ArgumentParser()
     p.add_argument("--directory", default="runs/dashboard")
     p.add_argument(
-        "--config", type=Path, default=Path(__file__).with_name("console.json")
+        "--config", type=Path, help="Use a custom network for demos and new experiments"
     )
     p.add_argument("--port", type=int, default=18765)
     args = p.parse_args()
     os.umask(0o077)
     loop = asyncio.get_running_loop()
-    c = Controller(args.directory, json.loads(args.config.read_text()))
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=WORKERS))
+    config = (
+        json.loads(args.config.read_text()) if args.config else dashboard_scenario()
+    )
+    c = Controller(args.directory, config, catalog=Catalog.project(args.directory))
     origin = "http://127.0.0.1:8766"
 
     class Handler(BaseHTTPRequestHandler):
@@ -237,12 +544,23 @@ async def main():
                         data = json.loads(self.rfile.read(length))
                         if not isinstance(data, dict):
                             raise ValueError()
-                    elif self.command != "GET" or self.path.split("?")[0] != "/state":
+                    elif self.command != "GET" or self.path.split("?")[0] not in (
+                        "/state",
+                        "/inspect",
+                    ):
                         raise ValueError()
-                    since = int(self.path.partition("?since=")[2] or -1)
+                    params = parse_qs(urlsplit(self.path).query)
+                    since = int(params.get("since", [-1])[0])
+                    view = params.get("view", [None])[0]
                     result = asyncio.run_coroutine_threadsafe(
-                        c.request(data, since), loop
-                    ).result(timeout=8)
+                        c.inspect({k: v[0] for k, v in params.items()})
+                        if urlsplit(self.path).path == "/inspect"
+                        else c.request(data, since, view),
+                        loop,
+                    ).result(timeout=35)
+            except ExperimentError as err:
+                status = 409
+                result = dict(error=str(err))
             except Exception:
                 status = 400
                 result = dict(error="操作未完成，请刷新状态后重试")
@@ -272,7 +590,7 @@ async def main():
     server.shutdown()
     server.server_close()
     if c.task:
-        c.stop.set()
+        c.control({"op": "stop"})
         await c.task
     for w in c.worlds.values():
         w.close()

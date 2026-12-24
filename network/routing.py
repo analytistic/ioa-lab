@@ -205,6 +205,18 @@ def remote_targets(db, config, original, contacts, kind, personal):
     return targets
 
 
+def owner_exchange_pending(db, m):
+    """Keep one outstanding owner dialogue. A check-in is a private reminder."""
+    return (
+        db.execute(
+            """SELECT 1 FROM inbox WHERE task=? AND id!=? AND processed IS NULL
+           AND kind IN ('clarify','dialogue') LIMIT 1""",
+            (m["task"], m["id"]),
+        ).fetchone()
+        is not None
+    )
+
+
 def pending_contacts(db, m):
     name, owner = m["dst"], m["owner"]
     pending = [
@@ -226,9 +238,12 @@ def pending_contacts(db, m):
             (m["task"], name),
         )
     )
-    if db.execute(
-        "SELECT 1 FROM inbox WHERE task=? AND kind='check_in' AND processed IS NULL",
-        (m["task"],),
-    ).fetchone():
+    if (
+        owner_exchange_pending(db, m)
+        or db.execute(
+            "SELECT 1 FROM inbox WHERE task=? AND kind='check_in' AND processed IS NULL",
+            (m["task"],),
+        ).fetchone()
+    ):
         pending.append(owner)
     return pending

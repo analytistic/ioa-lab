@@ -1,0 +1,32 @@
+{
+  "rail_schedule": {
+    "Chengdu Chongqing 2027-02-20": "Snapshot shortlist 成都 to 重庆, 二等座, depart-arrive CNY/person stock. G8501 07:10-08:32 154 0 | G8611 09:30-10:55 154 1 | D1783 11:20-13:15 128 1 | G8523 12:05-13:18 154 1 | D1801 13:40-15:50 128 85",
+    "Beijing Guilin 2026-12-28": "Snapshot shortlist 北京 to 桂林, 二等座靠过道, depart-arrive CNY/person stock. G563 07:30-17:15 512 55 | G529 08:30-18:15 512 40 | G583 10:20-20:05 512 48 | G579 11:50-21:35 512 46 | G575 14:00-23:50 508 44"
+  },
+  "flight_schedule": {
+    "Guilin Beijing 2027-01-12": "Snapshot shortlist 桂林 to 北京, 经济舱, depart-arrive CNY/person stock. KN5910 06:30-11:50 480 140 | CZ3258 08:30-11:45 680 85 | MF8436 10:50-16:20 710 85 | JD5632 13:00-18:30 580 115",
+    "Beijing Shanghai 2026-02-10": "Snapshot shortlist 北京 to 上海, 经济舱-靠过道, depart-arrive CNY/person stock. MU5101 08:00-10:15 880 30 | GJ8801 09:00-11:20 760 38 | MU5137 14:00-16:15 840 55 | KN5901 19:00-21:10 780 40"
+  },
+  "attraction_tickets": {
+    "Chengdu 成都 2027-10-01": "Adult ticket snapshot. Rating, opening hours, CNY/person, stock. 成都杜甫草堂博物馆 4.8 08:00-18:30 50 600 | 成都植物园 4.2 06:30-19:00 10 5000 | 成都武侯祠博物馆 4.3 08:00-18:00 50 800 | 成都永陵博物馆 4.9 08:30-17:30 20 300 | 金沙遗址公园 4.6 09:00-18:00 70 3000"
+  },
+  "payment_stats": {
+    "DABstep issuing country": "Payments by issuing_country. All payment rows / rows with has_fraudulent_dispute=True. BE 23040/2484 | ES 7109/382 | FR 14175/822 | GR 7074/393 | IT 28329/1615 | LU 7171/417 | NL 29622/3007 | SE 21716/1645",
+    "DABstep ip country": "Payments by ip_country. All payment rows / rows with has_fraudulent_dispute=True. BE 22976/2493 | ES 7107/407 | FR 14209/843 | GR 7123/378 | IT 28246/1652 | LU 7151/410 | NL 29760/2955 | SE 21664/1627",
+    "DABstep device type": "Payments by device_type. All payment rows / rows with has_fraudulent_dispute=True. Android 22599/1546 | Linux 20584/1519 | MacOS 20781/1620 | Other 31018/3026 | Windows 20734/1484 | iOS 22520/1570",
+    "DABstep shopper interaction": "Payments by shopper_interaction. All payment rows / rows with has_fraudulent_dispute=True. Ecommerce 125839/10765 | POS 12397/0",
+    "DABstep card scheme": "Payments by card_scheme. All payment rows / rows with has_fraudulent_dispute=True. GlobalCard 48150/3707 | NexPay 41679/3284 | SwiftCharge 13733/1102 | TransactPlus 34674/2672"
+  },
+  "project_ledger": {
+    "BridgeMind personnel": "Full project plan, GBP. Days x day rate. CEO 1 x 100 | CTO 1 x 75 | Information Manager 1 x 50 | Project Manager 20 x 50 | Engineering Manager 22 x 50 | Dev 1 22.5 x 50 | Dev 2 22.5 x 50 | UI Expert 22.5 x 50 | ML Engineer 23.5 x 50",
+    "BridgeMind materials travel": "Planned monthly GBP x months. Materials then travel and expenses. Cloud computing costs for total project 20 x 6 = 120 | Data capture materials (stationary) 2 x 6 = 12 | Cybersecurity software protection 10 x 6 = 60 | Travel to client sites 50 x 6 = 300 | Refreshments for client meetings 20 x 6 = 120",
+    "BridgeMind budget overhead": "Full project budget in GBP, not month 2 actuals. Pre-overhead 7487, overhead rate 0.3, planned overhead 2246.1, total 9733.1."
+  },
+  "risk_register": {
+    "BridgeMind risk register": "Likelihood/impact before -> after planned mitigation. 1 configuration: Medium/High -> Low/Medium | 2 staff availability: Medium/Medium -> Low/Low | 3 stakeholder engagement: Medium/High -> Low/Medium | 4 AI maturity: Medium/Medium -> Low/Low"
+  },
+  "food_orders": {
+    "FoodHub Weekday Weekend": "FoodHub totals: prep and delivery minutes, cost USD, over60 counts prep+delivery >60 min. Weekday orders=547 prep=14885 delivery=15502 over60=119 cost=8922.22 rated=340 points=1465 | Weekend orders=1351 prep=37067 delivery=30357 over60=81 cost=22392.60 rated=822 points=3583",
+    "FoodHub Cuisine": "FoodHub totals: prep and delivery minutes, cost USD, over60 counts prep+delivery >60 min. American orders=584 prep=16025 delivery=14129 over60=55 cost=9530.78 rated=368 points=1582 | Chinese orders=215 prep=5915 delivery=5129 over60=31 cost=3505.62 rated=133 points=577 | French orders=18 prep=484 delivery=456 over60=2 cost=356.29 rated=10 points=43 | Indian orders=73 prep=1979 delivery=1758 over60=6 cost=1235.14 rated=50 points=227 | Italian orders=298 prep=8190 delivery=7321 over60=34 cost=4892.77 rated=172 points=750\nFoodHub totals: prep and delivery minutes, cost USD, over60 counts prep+delivery >60 min. Japanese orders=470 prep=12930 delivery=11342 over60=55 cost=7663.13 rated=273 points=1194 | Korean orders=13 prep=331 delivery=272 over60=0 cost=182.02 rated=9 points=37 | Mediterranean orders=46 prep=1242 delivery=1085 over60=5 cost=711.84 rated=32 points=135 | Mexican orders=77 prep=2058 delivery=1878 over60=5 cost=1303.85 rated=48 points=212 | Middle Eastern orders=49 prep=1307 delivery=1180 over60=2 cost=922.21 rated=34 points=144\nFoodHub totals: prep and delivery minutes, cost USD, over60 counts prep+delivery >60 min. Southern orders=17 prep=469 delivery=405 over60=2 cost=328.11 rated=13 points=56 | Spanish orders=12 prep=323 delivery=281 over60=2 cost=227.93 rated=6 points=29 | Thai orders=19 prep=519 delivery=440 over60=1 cost=364.95 rated=9 points=42 | Vietnamese orders=7 prep=180 delivery=183 over60=0 cost=90.18 rated=5 points=20"
+  }
+}

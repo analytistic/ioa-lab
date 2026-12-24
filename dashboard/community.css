@@ -1,0 +1,93 @@
+nav:has(#community:not([hidden])) { gap: 1px; padding-inline: 7px; }
+nav:has(#community:not([hidden])) button:not(#back) { flex: 1; padding-inline: 3px; }
+nav:has(#community:not([hidden])) .grow { display: none; }
+#communityPanel { display:flex; flex-direction:column; min-height:0; flex:1; font-size:12px; }
+.boardHead { padding:12px 13px; border-bottom:1px solid var(--line); }
+.boardTabs,.boardBy,.boardFilters,.boardNames,.boardRelation,#boardPager { display:flex; align-items:center; gap:7px; }
+.boardHead button { background:var(--rail); padding:0 9px; border:1px solid var(--line); }
+.boardHead button.selected { color:var(--blue); background:color-mix(in srgb,var(--blue) 10%,transparent); }
+.boardMode,.boardBy small,.boardNote,.boardRelation span { color:var(--muted); font-size:11px; }
+.boardFilters { margin-top:10px; }
+.boardFilters :is(select,input) { min-width:0; flex:1; border:1px solid var(--line); background:var(--rail); }
+#communityQuery { cursor:text; }
+#communityRows { flex:1; min-height:0; overflow-y:auto; padding:0 14px 16px; scrollbar-width:thin; }
+.boardPost { padding:14px 0 9px; border-bottom:1px solid var(--line); }
+.boardAuthor { display:inline-flex; height:auto; color:var(--tone,var(--text)); padding:0; font-weight:500; }
+.boardPost p { color:var(--text); line-height:1.6; font-size:13px; margin:6px 0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.boardThread { color:var(--muted); font-size:11px; width:100%; padding:0 2px; gap:13px; height:25px; }
+.boardThread:hover { color:var(--blue); }
+.boardVia { margin:0 0 8px; font-size:11px; color:var(--muted); }
+.boardRelation { border-bottom:1px solid var(--line); padding:12px 0; flex-wrap:wrap; }
+.boardNames { margin:12px 0 0; flex-wrap:wrap; column-gap:10px; }
+.boardNames span { color:var(--muted); flex-basis:100%; }
+.boardNote { line-height:1.65; padding-top:10px; }
+.boardEmpty { text-align:center; padding:55px 12px; }
+.boardEmpty strong { font-size:13px; font-weight:500; }
+.boardEmpty p { color:var(--muted); line-height:1.75; margin-top:7px; }
+#boardPager { padding:7px 12px; justify-content:space-between; border-top:1px solid var(--line); }
+
+/* The community has its own silhouette and color, separate from agent roles. */
+#canvas { --board-tone: #ffa3bc; }
+[data-theme="light"] #canvas { --board-tone: #ab345f; }
+#communityHub {
+  position:absolute;
+  transform: translate(-50%, -50%);
+  color:var(--board-tone);
+  background:color-mix(in srgb, var(--board-tone) 8%, var(--graph));
+  border:1px solid color-mix(in srgb,var(--board-tone) 52%,var(--graph));
+  border-radius:24px;
+  height:36px;
+  gap:7px;
+  padding:0 13px;
+  font-size:13px;
+  font-weight:550;
+  box-shadow:0 0 0 5px color-mix(in srgb,var(--board-tone) 6%,transparent);
+  transition:background .2s,box-shadow .2s;
+}
+#communityHub svg { height:18px; width:18px; }
+#hubCount {
+  color:var(--text);
+  font-size:12px;
+  font-weight:450;
+  font-variant-numeric:tabular-nums;
+  border-left:1px solid color-mix(in srgb,var(--board-tone) 30%,transparent);
+  padding-left:9px;
+  margin-left:2px;
+  line-height:1.1;
+}
+#hubCount:empty { display:none; }
+#communityHub:is(:hover,:focus-visible,.engaged,[aria-expanded="true"]) {
+  background:color-mix(in srgb,var(--board-tone) 15%,var(--graph));
+  box-shadow:0 0 0 5px color-mix(in srgb,var(--board-tone) 13%,transparent);
+  border-color:var(--board-tone);
+}
+#hubActivity {
+  position:absolute;
+  top:calc(100% + 7px);
+  left:50%;
+  transform:translateX(-50%);
+  font-size:11px;
+  font-weight:450;
+  background:var(--graph);
+  padding:1px 4px;
+  border-radius:4px;
+  pointer-events:none;
+}
+#hubActivity:empty, #communityHub.compact #hubActivity { display:none; }
+#communityHub.compact { height:28px; padding:0 10px; font-size:12px; gap:5px; }
+#communityHub.compact svg { width:15px; height:15px; }
+#communityLinks path {
+  stroke:var(--board-tone);
+  stroke-width:1;
+  stroke-dasharray:3 5;
+  opacity:0;
+  transition:opacity .16s;
+}
+#canvas:has(#communityHub:is(:hover,:focus-visible)) #edges { opacity:.24; }
+#canvas:has(#communityHub:is(:hover,:focus-visible)) #communityLinks path { opacity:.23; }
+#canvas:has(#communityHub:is(:hover,:focus-visible)) #communityLinks .recent { opacity:.72; }
+#canvas:has(#communityHub[aria-expanded="true"]) #communityLinks .recent { opacity:.28; }
+#communityLinks path.lit { opacity:.77; }
+.communityPulse { color:var(--board-tone); pointer-events:none; }
+#communityLinks path.creator { opacity:.14; }
+#communityLinks path.creator.lit { opacity:.8; }

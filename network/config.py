@@ -19,6 +19,8 @@ RESERVED = {
 def prepare(config, visibility, *, restoring=False):
     """Normalize once, keeping defaults for pre-policy databases."""
     config.setdefault("context_policy", "peer" if restoring else "caller")
+    if type(config.get("social", False)) is not bool:
+        raise ValueError("social")
     if config["context_policy"] not in ("caller", "peer"):
         raise ValueError("Invalid context_policy")
     agents = config["agents"]
@@ -32,9 +34,11 @@ def prepare(config, visibility, *, restoring=False):
             raise ValueError(key)
     owners = {}
     for name, a in agents.items():
-        for key in ("user_checkins", "shared_memory", "web"):
+        for key in ("user_checkins", "user_journal", "shared_memory", "web"):
             if key in a and type(a[key]) is not bool:
                 raise ValueError(key)
+        if "user_journal" in a and a["kind"] != "user":
+            raise ValueError("user_journal")
         docs = a.get("knowledge", {})
         if (
             not isinstance(docs, dict)
@@ -47,6 +51,27 @@ def prepare(config, visibility, *, restoring=False):
             or a["service_mode"] not in ("individual", "organization")
         ):
             raise ValueError("service_mode")
+        if "projects" in a:
+            projects = a["projects"]
+            if (
+                a.get("service_mode") != "individual"
+                or "owner" in a
+                or "agenda" in a
+                or not isinstance(projects, dict)
+                or not projects
+                or any(
+                    not key.strip()
+                    or not isinstance(p, dict)
+                    or any(
+                        not isinstance(p.get(k), str) or not p[k].strip()
+                        for k in ("title", "goal")
+                    )
+                    for key, p in projects.items()
+                )
+                or type(a.get("pause", 5)) is not int
+                or a.get("pause", 5) < 0
+            ):
+                raise ValueError("Invalid independent projects or pause")
         if a.get("service_mode") == "individual":
             a.setdefault("shared_memory", True)
             a.setdefault("context_policy", "peer")

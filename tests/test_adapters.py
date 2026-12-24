@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from harness import ROOT, generate, parse
 from transport import configured
+from network.models import Profile
 
 
 class Stub(BaseHTTPRequestHandler):
@@ -23,6 +24,7 @@ class Stub(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.last_request = req
         msg = dict(role="assistant", content=json.dumps(dict(to="venue", text="测试")))
         if req.get("stream"):
             parts = [
@@ -65,6 +67,7 @@ class Adapters(unittest.TestCase):
                     NO_PROXY="127.0.0.1",
                     no_proxy="127.0.0.1",
                 ):
+                    capture = {}
                     action, _ = generate(
                         adapter,
                         "fixture",
@@ -72,8 +75,41 @@ class Adapters(unittest.TestCase):
                             dict(role="system", content="Test"),
                             dict(role="user", content="Hello"),
                         ],
+                        capture=capture,
                     )
+                    self.assertEqual(json.loads(capture["output"]), action)
+                    self.assertNotIn("local-test", str(capture))
                     self.assertEqual(action, dict(to="venue", text="测试"))
+                    url = os.environ["IOA_BASE_URL"]
+                    profile = Profile(
+                        "hy4",
+                        url,
+                        key="local-test",
+                        max_tokens=24000,
+                        reasoning_effort="no_think",
+                    )
+                    with patch.dict(
+                        os.environ,
+                        IOA_API_KEY="unused-key",
+                        IOA_BASE_URL="http://127.0.0.1:1",
+                    ):
+                        generate(
+                            adapter,
+                            "hy4",
+                            [
+                                dict(role="system", content="Test"),
+                                dict(role="user", content="Hello"),
+                            ],
+                            capture=capture,
+                            profile=profile,
+                        )
+                    request = server.last_request
+                    self.assertEqual(request["max_tokens"], 24000)
+                    self.assertEqual(request["reasoning_effort"], "no_think")
+                    self.assertEqual(
+                        request["response_format"], {"type": "json_object"}
+                    )
+                    self.assertNotIn("local-test", str(request) + str(capture))
             finally:
                 server.shutdown()
                 thread.join()
