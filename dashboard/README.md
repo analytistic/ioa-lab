@@ -82,7 +82,7 @@
 
 状态中的 context_policy 表示会话策略，caller 为发起方选择续聊，peer 为按身份持续复用。智能体间的请求和回信在 events 中携带相同的 taskId 和 contextId，分别对应单次委托和接收方的持续会话。task 关联整项用户委托或自主研究。initiator 标明原始发起者。独立智能体的节点包含 initiative 对象，提供课题清单、当前与下一项、已完成次数和最近报告。对外并发和排队不包含自主研究。
 
-后端 http://127.0.0.1:18765 允许来自 http://127.0.0.1:8766 的浏览器请求。GET /state?since=-1 获取节点、进度与最近 60 条消息，后续以已收到的最大消息 ID 为 since，每次最多返回 200 条。POST /control 接收 JSON 并返回同一结构。
+后端默认 http://127.0.0.1:18765，允许来自 http://127.0.0.1:8766 的浏览器请求；改端口时用 `./ioa api --port … --ui-port …` 与 `./ioa ui --port … --api …` 保持一致，页面从链接的 `?api=` 参数读取后端端口。GET /state?since=-1 获取节点、进度与最近 60 条消息，后续以已收到的最大消息 ID 为 since，每次最多返回 200 条。POST /control 接收 JSON 并返回同一结构。
 
 ```json
 {"op":"mode","mode":"fixture"}

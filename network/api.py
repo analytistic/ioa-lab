@@ -506,6 +506,12 @@ async def main():
         "--config", type=Path, help="Use a custom network for demos and new experiments"
     )
     p.add_argument("--port", type=int, default=18765)
+    p.add_argument(
+        "--ui-port",
+        type=int,
+        default=8766,
+        help="Port serving the static dashboard (allowed browser origin)",
+    )
     args = p.parse_args()
     os.umask(0o077)
     loop = asyncio.get_running_loop()
@@ -514,7 +520,7 @@ async def main():
         json.loads(args.config.read_text()) if args.config else dashboard_scenario()
     )
     c = Controller(args.directory, config, catalog=Catalog.project(args.directory))
-    origin = "http://127.0.0.1:8766"
+    origin = f"http://127.0.0.1:{args.ui_port}"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):

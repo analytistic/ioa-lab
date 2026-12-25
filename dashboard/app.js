@@ -1,5 +1,10 @@
 const $ = (s) => document.getElementById(s),
-  API = "http://127.0.0.1:18765";
+  API =
+    "http://127.0.0.1:" +
+    ((new URLSearchParams(location.search).get("api") || "18765").replace(
+      /[^0-9]/g,
+      "",
+    ) || "18765");
 const icons = {
   check: "M4 12l5 5 11-11",
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
