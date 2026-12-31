@@ -16,7 +16,7 @@ from network import workspace
 from network.drivers import for_world
 from network.models import Catalog
 from network.rate import ModelRate
-from network.ray_pool import ExecutionWorker, RayPool
+from network.ray_pool import ExecutionWorker, RayPool, _get_runtime
 from network.worker_config import WorkerConfig
 from network.world import World
 from tests.test_adapters import Stub
@@ -39,6 +39,15 @@ class SleepingWorker(ExecutionWorker):
     async def model(self, delay):
         await asyncio.sleep(delay)
         return {"pid": os.getpid(), "result": "ok"}
+
+
+class RuntimeLifetime(unittest.TestCase):
+    def test_bootstrap_thread_survives_closing_the_first_event_loop(self):
+        with patch("network.ray_pool.runtime", threading.current_thread):
+            first = asyncio.run(_get_runtime())
+            self.assertTrue(first.is_alive())
+            self.assertIsNot(first, threading.current_thread())
+            self.assertIs(asyncio.run(_get_runtime()), first)
 
 
 class RayWorkers(unittest.IsolatedAsyncioTestCase):

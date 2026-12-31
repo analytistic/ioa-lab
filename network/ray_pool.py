@@ -132,6 +132,10 @@ def unpack(answer, capture):
 
 _init_lock = threading.Lock()
 _local_runtime = None
+# Ray on Linux ties child processes to the thread that launched them. An
+# asyncio loop owns its default executor and shuts it down when the loop
+# closes. Keep the Ray bootstrap thread alive across loops in this process.
+_runtime_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ioa-ray-init")
 
 
 def runtime():
@@ -154,6 +158,10 @@ def runtime():
         elif _local_runtime is None:
             raise RuntimeError("ioA requires a private local Ray runtime")
         return ray
+
+
+async def _get_runtime():
+    return await asyncio.get_running_loop().run_in_executor(_runtime_executor, runtime)
 
 
 @dataclass(eq=False)
@@ -203,7 +211,7 @@ class RayPool:
             raise RuntimeError("Worker pool already started")
         self.closed = False
         self.error = ""
-        self.ray = await asyncio.to_thread(runtime)
+        self.ray = await _get_runtime()
         self.actor = self.ray.remote(
             num_cpus=0,
             max_concurrency=MAX_CONCURRENCY + 1,
