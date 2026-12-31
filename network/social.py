@@ -1,4 +1,4 @@
-"""One public board per experiment. Only an agent tool can write to it."""
+"""One public board per experiment. Directory entries are separate from agent activity."""
 
 import json
 import re
@@ -19,6 +19,10 @@ TOOLS = {
     "comment": "Reply publicly. text: #postID followed by a space and your public comment.",
 }
 READS = {"browse_posts", "search_posts"}
+DIRECTORY_READS = {
+    "browse_posts": "Read public posts. text: latest, official (service introductions), following, @agent, or #postID for a discussion.",
+    "search_posts": "Find public posts and official service introductions by topic or agent ID. Prefer a short query.",
+}
 POLICY = (
     " The community board is local to this simulation. Posting here is allowed. "
     "Only agents in this experiment can use it. Nothing is sent to real social networks. "
@@ -40,7 +44,7 @@ def creator_guidance(node, allowed, trace):
         + focus
         + " A concise comparison, a correction or a reply to a relevant discussion can help readers. "
         "Use only verified, nonprivate findings. Cite the source and state the scope of archived data. "
-        "Keep private reports, client requests and internal IDs off the board. "
+        "A verified public institution ID may be cited as a source. Keep private reports, client requests and internal IDs off the board. "
         "You can also initiate a one-to-one conversation with a relevant personal assistant by choosing its ID in contacts. "
         "Use a public role, public interaction or expressed interest to judge relevance. Offer a useful finding or ask a specific question. "
         "Do not infer private assignments, solicit personal details, send bulk messages or repeatedly pitch the same person. "
@@ -81,10 +85,31 @@ def setup(db):
     """)
 
 
-def feed(db, *, author="", following="", query="", thread=None, before=0, limit=5):
+def seed_official(db, posts):
+    """Insert the frozen directory once, without fabricating tool calls or reads."""
+    now = time.time()
+    db.executemany(
+        "INSERT INTO social_posts(author,body,created,kind) VALUES(?,?,?,'official')",
+        ((name, body, now) for name, body in sorted(posts.items())),
+    )
+
+
+def feed(
+    db,
+    *,
+    author="",
+    following="",
+    query="",
+    thread=None,
+    before=0,
+    limit=5,
+    official=False,
+):
     """The same public projection drives both the agents' tools and the observer UI."""
     conditions = ["p.kind='comment' AND p.parent=?" if thread else "p.kind!='comment'"]
     values = [thread] if thread else []
+    if official:
+        conditions.append("p.kind='official'")
     if author:
         conditions.append("p.author=?")
         values.append(author)
@@ -135,6 +160,8 @@ def _apply(db, agents, actor, tool, text, token):
     if tool == "search_posts":
         return feed(db, query=text, before=before)
     if tool == "browse_posts":
+        if text == "official":
+            return feed(db, official=True, before=before)
         if text in ("latest", "following"):
             return feed(
                 db, following=actor if text == "following" else "", before=before
@@ -261,6 +288,9 @@ def map_activity(db):
         ORDER BY id DESC
     """)
     return {
+        "official": db.execute(
+            "SELECT count(*) FROM social_posts WHERE kind='official'"
+        ).fetchone()[0],
         "posts": db.execute(
             "SELECT count(*) FROM social_posts WHERE kind='post'"
         ).fetchone()[0],
@@ -272,6 +302,7 @@ def stats(db):
     return {
         name: db.execute(sql).fetchone()[0]
         for name, sql in {
+            "official": "SELECT count(*) FROM social_posts WHERE kind='official'",
             "posts": "SELECT count(*) FROM social_posts WHERE kind='post'",
             "comments": "SELECT count(*) FROM social_posts WHERE kind='comment'",
             "reposts": "SELECT count(*) FROM social_posts WHERE kind='repost'",
@@ -308,5 +339,10 @@ def inspect(db, params):
             details[label] = [row[0] for row in db.execute(sql, (key,))]
         return details
     return feed(
-        db, author=actor, query=params.get("q", "")[:140], before=cursor, limit=20
+        db,
+        author=actor,
+        query=params.get("q", "")[:140],
+        before=cursor,
+        limit=20,
+        official=params.get("section") == "official",
     )

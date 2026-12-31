@@ -285,6 +285,7 @@ main {
 #canvas:active {
   cursor: grabbing;
 }
+#space,
 #nodes {
   pointer-events: none;
 }
@@ -396,6 +397,10 @@ main {
 [data-pair] {
   transition: opacity 0.18s;
 }
+#edges.focused .service-link:not(.lit) { opacity: .18; }
+.large #edges.focused .service-link:not(.lit) { opacity: .025; }
+#edges.focused .pair-link:not(.lit) { opacity: .38; }
+#edges.focused path.lit { opacity: .88; }
 dialog,
 #toast {
   background: var(--panel);
@@ -1119,32 +1124,41 @@ body {
 }
 [data-phase] { --phase: var(--muted); }
 [data-phase="infer"] { --phase: var(--infer); }
-[data-phase="rpm_wait"] {
+[data-phase="rpm_wait"], .waiting {
   --phase: var(--infer);
   --stripes: repeating-linear-gradient(135deg, var(--infer) 0 1.7px, var(--graph) 1.7px 3px);
 }
 [data-phase="tool"] { --phase: var(--tool); }
 [data-phase="idle"] { --phase: var(--idle); }
 .slots {
-  display: flex;
+  --slot-height: 4px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: var(--slot-height);
   margin: 4px auto 0;
   width: 58px;
   gap: 2px;
-  height: 4px;
 }
-.user .slots { width: 23px; }
+.user .slots { width: 23px; grid-template-columns: 1fr; }
 .slots i, #phaseKey span:before {
-  flex: 1;
   background: var(--phase) var(--stripes, none);
   border-radius: 1.5px;
   box-shadow: 0 0 0 1px var(--graph);
 }
-:is(.personal, .individual) .slots i:first-child:not(:only-child) {
-  flex: 0 0 9px;
-  margin-right: 3px;
+.slots.with-main {
+  position: relative;
+  padding-left: calc(var(--main-width, 9px) + var(--main-gap, 4px));
 }
-.slots.dense { width: 78px; gap: 1px; }
-.slots.dense i { box-shadow: none; border-radius: 0; }
+.slots.with-main i:first-child {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: var(--main-width, 9px);
+  height: var(--slot-height);
+}
+.slots.dense { --slot-height: 3px; row-gap: 1px; }
+.slots [data-phase="retired"] { visibility: hidden; }
 #phaseKey {
   position: absolute;
   bottom: calc(var(--dock-height) + 9px);
@@ -1210,7 +1224,7 @@ body {
   }
   .toolsbar button { height: 20px; width: 21px; }
   main:has(#rateDock:not([hidden])) .toolsbar { bottom: calc(var(--dock-height) + 2px); }
-  .slots { margin-top: 3px; width: 51px; height: 3px; }
+  .slots { margin-top: 3px; width: 51px; --slot-height: 3px; }
   .caption { line-height: 16px; }
 }
 
@@ -1236,6 +1250,7 @@ body {
 .large .node:is(:hover, :focus-visible, .chosen) { z-index: 3; }
 .large .personal:is(:hover, :focus-visible, .chosen) .nodeName {
   display: block;
+  pointer-events: none;
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
@@ -1245,12 +1260,9 @@ body {
   border-radius: 4px;
 }
 .large.tight .node .caption { font-size: 10px; line-height: 12px; }
-.large.tight .slots { height: 3px; margin-top: 2px; }
+.large.tight .slots { --slot-height: 3px; margin-top: 2px; }
 .large.mini .public .caption { font-size: 10px; line-height: 13px; }
-.large.mini :is(.personal, .individual) .slots i:first-child:not(:only-child) {
-  flex-basis: 5px;
-  margin-right: 1px;
-}
+.large.mini .slots.with-main { --main-width: 5px; --main-gap: 2px; }
 main:has(.large) .legend {
   display: flex;
   gap: 11px;
@@ -1282,3 +1294,207 @@ main:has(.large) .toolsbar button { width: 23px; height: 21px; }
 #savedPeers button::before { content:""; width:6px; height:6px; background:var(--tone); border-radius:50%; }
 #savedPeers button span { color:var(--muted); }
 #savedPeers button small { color:var(--individual-tone); }
+
+#pairRun {color:var(--muted); font-size:12px; line-height:1.85; padding:8px 0;}
+#pairRun a {color:var(--public-tone);text-decoration:none;}
+.large.dense .public .caption {font-size:10px;letter-spacing:0}
+.large.dense .user .slots {position:absolute;top:50%;right:calc(100% + 25px);width:10px;margin:0;transform:translateY(-50%);}
+.large.dense .user[data-west] .slots {right:auto;left:calc(100% + 25px);}
+.large.dense .personal .caption {top:50%;left:calc(100% + 4px);transform:translateY(-50%);}
+.large.dense .personal:not([data-west]) .caption {left:auto;right:calc(100% + 4px);}
+.large.dense .personal .slots {width:26px;margin:0;}
+.large.dense .service-link.possible {opacity:.055;}
+.large.dense .user .caption {line-height:10px;padding:0;}
+.node.hasMail::after, #phaseKey [data-phase="inbox"]::before {
+  content:"";width:6px;height:6px;background:#ffcf75;
+  border-radius:50%;box-shadow:0 0 0 1.5px var(--graph);
+}
+[data-theme="light"] .node.hasMail::after {background:#a96601;}
+[data-theme="light"] #phaseKey [data-phase="inbox"]::before {background:#a96601;}
+.node.hasMail::after {position:absolute;right:-3px;top:-3px;pointer-events:none;}
+.large.dense .node:is(.personal,.user).hasMail::after {width:4px;height:4px;top:-2px;right:-3px;}
+.waiting {
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--infer);
+  background: var(--graph);
+  border-radius: 3px;
+  padding: 0 2px;
+  font: 600 11px/14px ui-monospace, monospace;
+  pointer-events: none;
+}
+.waiting::before {
+  content: "";
+  background: var(--stripes);
+  width: 9px;
+  height: 5px;
+  border-radius: 1px;
+}
+.personal[data-west] .waiting { left: auto; right: calc(100% + 5px); }
+.large.mini .waiting, .large.dense .personal .waiting { font-size: 10px; padding: 0 1px; }
+.large.mini .waiting::before, .large.dense .personal .waiting::before { display: none; }
+@media(max-width:840px) {.large.dense .user .slots {display:none;}}
+
+/* Hundreds of people share the two outer bands. Keep all pairs visible. */
+.pair-grid .node:is(.personal,.user) {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--tone) 10%, transparent);
+}
+.pair-grid .node:is(.personal,.user)::before {
+  content: "";
+  position: absolute;
+  width: var(--hit);
+  height: var(--hit);
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%,-50%);
+}
+.pair-grid .node:is(.personal,.user):is(:hover,:focus-visible,.chosen) {
+  box-shadow: 0 0 0 2px var(--graph), 0 0 0 3px var(--tone);
+}
+.pair-grid:not(.public-dots) .public .nodeName {
+  display: inline-block;
+  transform: scaleX(var(--service-name-scale));
+}
+.pair-grid .pair-link { stroke-width: 1.2; opacity: .84; }
+.pair-grid .service-link.possible { opacity: .032; stroke-width: .75; }
+.pair-grid .node:is(.user,.personal) .caption,
+.pair-grid.public-dots .public .caption {
+  top: calc(100% + 2px);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  pointer-events: none;
+  padding: 0;
+}
+.pair-grid .node:is(.user,.personal) .nodeName,
+.pair-grid.public-dots .public .nodeName { display: none; }
+.pair-grid .node:is(.user,.personal) .slots {
+  width: min(18px, var(--pair-gap));
+  --slot-height: 3px;
+  margin: 0 auto;
+  gap: 1px;
+}
+.pair-grid .node.user .slots {width: min(9px, calc(var(--pair-gap) * .55));}
+.pair-grid .node.personal .slots.with-main {
+  min-width: 12px;
+  --main-width: 2px;
+  --main-gap: 1px;
+}
+.pair-grid:not(.pair-names) .node:is(.personal,.user):not(.busy) .slots { display: none; }
+.pair-grid .node:is(.personal,.user).failed { outline-offset: 1px; }
+.pair-grid .node:is(.personal,.user):is(.failed,.paused) .caption:before {content:none;}
+.pair-grid .node.personal .waiting { font-size: 9px; line-height: 10px; padding: 0 1px; left: 60%; top: -3px; }
+.pair-grid .personal .waiting:before {display:none;}
+.pair-grid .node:is(.personal,.user).hasMail::after {height:4px;width:4px;top:-2px;right:-2px}
+.pair-grid.pair-names .node.user .nodeName {
+  display: block;
+  position: absolute;
+  top: 6px;
+  left: calc(50% - var(--pair-gap) / 2);
+  transform: translateX(-50%);
+  font-size: 11px;
+  line-height: 14px;
+}
+.pair-grid.pair-names .node.user[data-west] .nodeName {left:calc(50% + var(--pair-gap) / 2);}
+.pair-grid.pair-names .node.personal .slots {width: min(34px, var(--pair-gap));}
+.pair-grid .node:is(.personal,.user):is(:hover,:focus-visible,.chosen) .nodeName,
+.pair-grid.public-dots .public:is(:hover,:focus-visible,.chosen) .nodeName {
+  display: block;
+  position: absolute;
+  top: auto;
+  bottom: calc(100% + var(--d) + 9px);
+  left: -7px;
+  transform: none;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  border-radius: 4px;
+  font: 500 12px/17px system-ui, sans-serif;
+  color: var(--text);
+  padding: 3px 7px;
+  pointer-events: none;
+  -webkit-text-stroke: 0;
+}
+.pair-grid .node:not([data-west]):is(.personal,.user):is(:hover,:focus-visible,.chosen) .nodeName,
+.pair-grid.public-dots .public:not([data-west]):is(:hover,:focus-visible,.chosen) .nodeName {left:auto;right:-7px;}
+
+/* Reserve the top and bottom rails when zooming into a group. */
+#canvas.pair-grid { clip-path: inset(30px 0 30px); }
+.pair-grid .node[data-tip-below]:is(.personal,.user):is(:hover,:focus-visible,.chosen) .nodeName,
+.pair-grid.public-dots .public[data-tip-below]:is(:hover,:focus-visible,.chosen) .nodeName {
+  bottom: auto;
+  top: 6px;
+}
+@media(max-width:650px) {
+  main:has(#studyBar:not([hidden])) #phaseKey { top: 29px; }
+  main:has(#studyBar:not([hidden])) #canvas.pair-grid { clip-path: inset(44px 0 30px); }
+}
+
+/* Live study counters stay in the space above the network. */
+#studyBar {
+  position: absolute;
+  inset: 5px 110px auto 13px;
+  z-index: 4;
+  container-type: inline-size;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#studyBar summary, #studyBar section { pointer-events: auto; }
+#studyBar summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: clamp(10px,2cqw,24px);
+  width: fit-content;
+  line-height: 22px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#studyBar summary::-webkit-details-marker { display: none; }
+#studyBar b { font-weight: 560; color: var(--text); }
+#studyBar summary span:first-child, #studyBar summary span:first-child b {color: var(--public-tone);}
+#studyBar summary b {margin-left: 2px;}
+#studyBar summary:hover {color:var(--text);}
+#studyBar[open] summary svg {transform:rotate(180deg);}
+#studyBar section {
+  width: min(326px, 85vw);
+  max-height: calc(100vh - 130px);
+  overflow: auto;
+  font-size: 12px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+  border-radius: 7px;
+  box-shadow: 0 8px 25px #0003;
+  padding: 12px 14px;
+  margin-top: 4px;
+}
+#studyBar h3, #studyBar section div {display:flex;align-items:center;justify-content:space-between;line-height:1.9;}
+#studyBar h3 {font-size:12px;margin:0 0 4px;color:var(--public-tone);}
+#studyBar small {font-size:11px;font-weight:400;color:var(--muted);}
+#studyBar h3:not(:first-child) {border-top: 1px solid var(--line);margin-top:9px;padding-top:9px;}
+#studyBar p {font-size:11px;line-height:1.6;color:var(--muted);margin:9px 0 0;}
+#studyBar #studyRate {color:var(--public-tone);}
+#studyChart { margin: 0; }
+#studyPlot {display:block;width:100%;overflow:visible; color:var(--public-tone);}
+#studyPlot text {fill:var(--muted);font-size:10px;}
+#studyPlot .axis {stroke:var(--line);stroke-dasharray:3 3;}
+#studyPlot .trend {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;}
+#studyPlot circle {fill:currentColor;stroke:var(--panel);stroke-width:1;}
+#studyPlot g {outline:none;}
+#studyPlot g rect {fill:transparent;}
+#studyPlot g:is(:hover,:focus-visible) rect {fill:currentColor;opacity:.11;}
+#studyPlot g:is(:hover,:focus-visible) circle {stroke:currentColor;}
+#studySample {text-align:center;color:var(--muted);min-height:16px;font-size:11px;}
+@container (max-width: 748px) { #studyBar summary span:nth-child(7) {display:none;} }
+@container (max-width: 610px) { #studyBar summary span:nth-child(6) {display:none;} }
+@container (max-width: 500px) { #studyBar summary span:nth-child(5) {display:none;} }
+@container (max-width: 390px) { #studyBar summary span:nth-child(4) {display:none;} }
+@container (max-width: 280px) { #studyBar summary span:nth-child(3) {display:none;} }
+@media(max-width:650px) { #studyBar {right:6px;} }

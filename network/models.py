@@ -8,7 +8,7 @@ from pathlib import Path
 
 from transport import ROOT, valid_key, validate_endpoint
 
-from . import model_env
+from . import key_pool, model_env
 from .experiments import ExperimentError
 
 
@@ -29,6 +29,7 @@ class Profile:
     reasoning_effort: str = ""
     thinking_budget: int | None = None
     revision: int = 0
+    slot: str = ""
 
     def options(self):
         return {
@@ -44,6 +45,7 @@ class Profile:
             enabled=self.enabled,
             has_key=bool(self.key),
             revision=self.revision,
+            **({"slot": self.slot} if self.slot else {}),
             **self.options(),
         )
 
@@ -75,17 +77,33 @@ class Catalog:
         self.env_model = os.getenv("IOA_MODEL", "").strip() or self.defaults.get(
             "IOA_MODEL", ""
         )
+        self.pool = key_pool.KeyPool()
+        for name, item in self.saved.items():
+            if item.get("pool"):
+                primary = self.get(name).key
+                if not valid_key(primary) or any(
+                    r["key"] == primary for r in item["pool"][1:]
+                ):
+                    raise ExperimentError("Key 池的主密钥缺失或与其他密钥重复")
+        self.pool.update(self.saved)
         self.presets = list(filter(None, [self.env_model]))
         if self.env_model in ("hy4", "hy4-flash"):
             self.presets += ["hy4", "hy4-flash"]
 
-    def get(self, name):
-        item = self.saved.get(name, {})
+    def get(self, name, slot=""):
+        item = self.saved.get(name, {}).copy()
+        rows = item.pop("pool", [])
         url = item.get("url", self.base)
         key = item.get("key", "")
         if not key and url and url == self.base:
             key = self.env_key
-        return Profile(**{**item, "model": name, "url": url, "key": key})
+        if slot:
+            row = next((r for r in rows if r["id"] == slot and r["enabled"]), None)
+            if not row:
+                raise ValueError("Key slot unavailable")
+            if slot != "main":
+                key = row["key"]
+        return Profile(**{**item, "model": name, "url": url, "key": key, "slot": slot})
 
     def ready(self, names):
         return bool(shutil.which("curl")) and all(
@@ -95,7 +113,7 @@ class Catalog:
 
     def profiles(self, names=()):
         return [
-            self.get(n).public()
+            {**self.get(n).public(), "key_pool": self.pool.public(n)}
             for n in dict.fromkeys([*self.presets, *self.saved, *names])
             if n
         ]
@@ -168,6 +186,35 @@ class Catalog:
             name, url, enabled, key, maximum, effort, budget, old.revision + 1
         )
         item = {k: v for k, v in asdict(profile).items() if v is not None}
+        item.pop("slot")
+        previous = self.saved.get(name, {}).get("pool", [])
+        if previous and url != old.url and "key_pool" not in data:
+            raise ExperimentError("修改接口时请重新配置 Key 池")
+        rows = key_pool.configure(
+            data.get("key_pool", previous),
+            previous,
+            key or (self.env_key if inherited else ""),
+            url != old.url,
+        )
+        if rows:
+            item["pool"] = rows
+        if (
+            previous
+            and not rows
+            and any(r["enabled"] for r in previous[1:])
+            and not data.get("remove_pool")
+        ):
+            raise ExperimentError("请确认移除额外密钥")
+        others = set()
+        for other, existing in self.saved.items():
+            if other != name and existing.get("pool"):
+                others.add(self.get(other).key)
+                others.update(r["key"] for r in existing["pool"][1:])
+        if rows and others.intersection(
+            [key or self.env_key, *(r["key"] for r in rows[1:])]
+        ):
+            raise ExperimentError("密钥已分配到另一个模型的独立额度池")
         saved = {**self.saved, name: item}
         model_env.save(self.path, self.defaults, self.saved, saved)
         self.saved = saved
+        self.pool.update(saved)

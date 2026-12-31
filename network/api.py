@@ -9,30 +9,58 @@ import signal
 import threading
 import time
 from collections import Counter, defaultdict
-from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from transport import configured
 
-from . import inspection, observations, social, workspace
+from . import inspection, knowledge_clock, observations, social, workspace
 from .drivers import for_world
 from .experiments import ExperimentError, Experiments
 from .models import Catalog, check_id
 from .rate import ModelRate
+from .resources import ResourceMonitor
 from .routing import identifiers
 from .scenario import dashboard_scenario
+from .worker_config import (
+    MAX_CONCURRENCY,
+    MODEL_SLOTS,
+    WorkerConfig,
+    worker_argument,
+)
 from .world import World
 
-# A dispatched model call should not wait in a second, smaller executor queue.
-WORKERS = 48
+# Kept as a handler ceiling only for the scripted demo.
+WORKERS = MODEL_SLOTS
 
 
 class Controller:
-    def __init__(self, directory, config, *, catalog=None):
+    def __init__(
+        self,
+        directory,
+        config,
+        *,
+        catalog=None,
+        offline=None,
+        ray_workers=0,
+        worker_concurrency=MAX_CONCURRENCY,
+    ):
+        self.defaults = (
+            WorkerConfig(ray_workers, worker_concurrency) if ray_workers else None
+        )
+        self.worker_config = self.defaults
+        self.monitor = ResourceMonitor()
         self.directory = Path(directory)
+        self.scoring_sources = [self.directory.parent / "offline"]
+        if offline is not None:
+            self.scoring_sources.insert(0, Path(offline))
+        self.accuracy = None
         self.config = config
+        # Scheduled research packets require a model driver and file mounts.
+        self.demo_config = (
+            dashboard_scenario() if "calendar" in config.get("study", {}) else config
+        )
         self.worlds = {}
         self.experiments = Experiments(self.directory)
         self.catalog = catalog or Catalog(self.directory)
@@ -52,7 +80,7 @@ class Controller:
     def load(self, mode):
         if mode == "fixture":
             if mode not in self.worlds:
-                self.worlds[mode] = World(None, self.config, backend=mode)
+                self.worlds[mode] = World(None, self.demo_config, backend=mode)
             self.mode = mode
             self.w = self.worlds[mode]
             self.error = ""
@@ -68,9 +96,10 @@ class Controller:
             w = self.worlds["model"]
         else:
             w = self.experiments.open(key)
-        if w.rate is None:
-            w.rate = ModelRate(w.db)
         w.catalog = self.catalog
+        if w.rate is None:
+            w.rate = ModelRate.for_world(w)
+        w.rate.refresh()
         if not w.config.get("model") and self.catalog.default():
             w.config["model"] = self.catalog.default()
             with w.db:
@@ -89,9 +118,19 @@ class Controller:
             w.paused, capacities = self.overrides.pop(key)
             for n, value in capacities.items():
                 w.agents[n]["max_parallel_ips"] = value
+        if self.model_id != key:
+            self.accuracy = None
+            if w.publisher and w.publisher.monitor:
+                from studies.longitudinal.accuracy import Accuracy
+
+                self.accuracy = Accuracy.load(
+                    w.config["study"]["calendar"], self.scoring_sources
+                )
         self.mode = "model"
         self.model_id = key
         self.w = self.worlds["model"] = w
+        if self.defaults:
+            self.worker_config = WorkerConfig.load(w.db, self.defaults)
         self.elapsed["model"] = self.experiments.items[key]["elapsed"]
         self.error = ""
 
@@ -101,6 +140,7 @@ class Controller:
         self.overrides.pop(key, None)
         if current:
             self.worlds.pop("model")
+            self.accuracy = None
             self.model_id = None
             if self.mode == "model":
                 self.load("fixture")
@@ -123,7 +163,16 @@ class Controller:
             return await decide(v)
 
         try:
-            await self.w.run(turn, workers=WORKERS, experiment=True, stop=self.stop)
+            await self.w.run(
+                turn,
+                workers=WORKERS if self.mode == "fixture" else None,
+                experiment=True,
+                ray_workers=self.worker_config.workers if self.worker_config else 0,
+                worker_concurrency=self.worker_config.concurrency
+                if self.worker_config
+                else MAX_CONCURRENCY,
+                stop=self.stop,
+            )
         except Exception as e:
             self.error = type(e).__name__
         finally:
@@ -167,6 +216,7 @@ class Controller:
                 )
         for actor in changed:
             self.w.agents[actor]["model"] = model
+        self.w.operations.wake()
 
     def configure_model(self, data):
         name = data.get("model")
@@ -185,6 +235,8 @@ class Controller:
         if data.get("apply_all") and (not data.get("enabled") or self.mode != "model"):
             raise ExperimentError("请先选择模型实验并启用模型")
         self.catalog.save(data)
+        if "model" in self.worlds:
+            self.worlds["model"].rate.refresh()
         if self.mode != "model":
             return
         if not self.w.config.get("model") and self.catalog.default():
@@ -276,13 +328,33 @@ class Controller:
             if data.get("view") != self.view_id:
                 raise ExperimentError("请重新打开模型配置")
             self.configure_model(data)
+        elif op == "workers":
+            if (
+                self.mode != "model"
+                or not self.defaults
+                or data.get("view") != self.view_id
+            ):
+                raise ExperimentError("请先选择使用 Ray 的模型实验")
+            pool = self.w.executors
+            if self.task and (self.stop.is_set() or not pool):
+                raise ExperimentError("实验正在启动或结束，请稍后再试")
+            try:
+                target = WorkerConfig(data.get("workers"), data.get("concurrency"))
+            except ValueError as exc:
+                raise ExperimentError(str(exc)) from exc
+            target.record(self.w.db, "live" if pool else "idle")
+            self.worker_config = target
+            if pool:
+                pool.configure(target)
         elif op == "rpm":
             if self.w.rate is None or data.get("view") != self.view_id:
                 raise ExperimentError("请先选择模型实验")
             try:
                 self.w.rate.set_limit(data.get("value"))
             except ValueError as exc:
-                raise ExperimentError("RPM 上限须为 10 至 240 之间的 5 的倍数") from exc
+                raise ExperimentError(
+                    f"RPM 上限须为 10 至 {self.w.rate.maximum} 之间的 5 的倍数"
+                ) from exc
         elif op == "start" and not self.task:
             if self.w.completed():
                 if self.mode == "model":
@@ -290,11 +362,17 @@ class Controller:
                 self.w.close()
                 self.elapsed["fixture"] = 0
                 self.w = self.worlds["fixture"] = World(
-                    None, self.config, backend="fixture"
+                    None, self.demo_config, backend="fixture"
                 )
             if self.mode == "model" and not self.ready():
                 raise ExperimentError("请检查各节点的模型是否已启用并配置密钥")
+            if self.w.publisher and os.getenv("IOA_DOCKER") != "1":
+                raise ExperimentError(
+                    "本实验需要 Docker 读取工作表，请启用 IOA_DOCKER=1"
+                )
             decide = for_world(self.w)
+            if self.mode == "model" and self.worker_config:
+                self.worker_config.record(self.w.db, "start")
             if self.w.rate is not None:
                 self.w.rate.start()
             self.stop = asyncio.Event()
@@ -319,8 +397,20 @@ class Controller:
                 a["max_parallel_ips"] = data["value"]
             else:
                 raise ValueError("节点设置无效")
+            self.w.operations.wake()
         else:
             raise ValueError("当前状态无法执行该操作")
+
+    def worker_state(self):
+        if self.mode != "model" or not self.worker_config:
+            return None
+        pool = self.w.executors
+        return dict(
+            **self.worker_config.public(model_limit=self.w.model_limit),
+            queue=self.w.operations.summary(),
+            error=pool.error if pool else "",
+            resizing=bool(pool and pool.adjusting),
+        )
 
     def state(self, since):
         w = self.w
@@ -379,10 +469,10 @@ class Controller:
                 activity=activity[name],
                 last_tool=w.activity.last_tool.get(name),
                 capacity=a["max_parallel_ips"] if name in w.ips else 1,
-                owner_active=(name, "main") in w.active and a["kind"] == "personal",
+                owner_active=w.main_active(name) and a["kind"] == "personal",
                 shared_memory=w.shared(name),
                 awaiting_owner=awaiting.get(name, 0),
-                remote_active=busy[name] - int((name, "main") in w.active),
+                remote_active=busy[name] - int(w.main_active(name)),
                 queue=max(0, waiting.get(name, 0) - busy[name]),
                 failed=len(retries[name]),
                 retries=retries[name],
@@ -394,7 +484,9 @@ class Controller:
                 done = pos - int(name in current)
                 if name in w.pa:
                     node.update(
-                        agenda=w.plans[name],
+                        agenda=w.publisher.agenda(name, w.plans[name], pos)
+                        if w.publisher
+                        else w.plans[name],
                         current=current.get(name),
                         done=completed.get(name, 0),
                     )
@@ -415,7 +507,7 @@ class Controller:
                         if users_pending
                         else None,
                         next_at=None if name in current else progress[name]["next_at"],
-                        active=(name, "main") in w.active,
+                        active=w.main_active(name),
                         done=done,
                         report=last[0] if last else None,
                     )
@@ -428,6 +520,10 @@ class Controller:
                         ).fetchone()[0]
                         - node["remote_active"],
                     )
+            if w.executors:
+                node["remote_active"] = w.operations.external[name]
+                for item in node["activity"]:
+                    item["process_id"] = w.executors.pid(item["msg"])
             nodes.append(node)
         visible = " FROM inbox WHERE kind IN ('request','reply','dialogue','clarify','owner_query','decision')"
         fields = (
@@ -442,8 +538,26 @@ class Controller:
             events = db.execute(
                 fields + " AND id>? ORDER BY id LIMIT 200", (since,)
             ).fetchall()
+        graph = knowledge_clock.current(db) if self.mode == "model" else None
+        metrics = None
+        if self.mode == "model" and w.publisher and w.publisher.monitor:
+            metrics = w.publisher.monitor.read(w.publisher)
+            metrics["accuracy"] = self.accuracy.read(db) if self.accuracy else None
+            # Show the scheduled opening day before launch without advancing the
+            # publisher, releasing a task, or attaching a graph to old runs.
+            graph = {
+                "digest": w.publisher.graph,
+                "day": metrics["day"],
+                "composed": True,
+                "initial": graph is None,
+            }
         return dict(
             protocol="A2A 1.0",
+            knowledge_graph=graph,
+            study_metrics=metrics,
+            worker_config=self.worker_state(),
+            resources=self.monitor.last if self.mode == "model" else None,
+            ray_workers=w.executors.stats() if w.executors else [],
             social_map=social.map_activity(db) if w.config.get("social") else None,
             social=db.execute(
                 "SELECT coalesce(max(id),0) FROM social_actions"
@@ -458,6 +572,7 @@ class Controller:
             default_model=self.w.config.get("model") or self.catalog.default(),
             docker_enabled=self.mode == "model" and os.getenv("IOA_DOCKER") == "1",
             rpm=w.rate.state() if w.rate is not None else None,
+            key_pool_supported=True,
             profiles=self.catalog.profiles(
                 self.models().values() if self.mode == "model" else ()
             ),
@@ -489,11 +604,14 @@ class Controller:
     async def request(self, data, since, view=None):
         previous = self.view_id
         if data is not None:
-            if data.get("op") in ("rpm", "node_model", "model_profile"):
+            if data.get("op") in ("rpm", "node_model", "model_profile", "workers"):
                 async with self.w.write_lock:
                     self.control(data)
             else:
                 self.control(data)
+        if self.mode == "model" and self.worker_config:
+            pool = self.w.executors
+            await self.monitor.refresh(pool.pids if pool else ())
         if previous != self.view_id or (view is not None and view != self.view_id):
             since = -1
         return self.state(since)
@@ -501,9 +619,17 @@ class Controller:
 
 async def main():
     p = argparse.ArgumentParser()
+    worker_argument(p)
     p.add_argument("--directory", default="runs/dashboard")
     p.add_argument(
         "--config", type=Path, help="Use a custom network for demos and new experiments"
+    )
+    p.add_argument(
+        "--scoring-source",
+        action="append",
+        type=Path,
+        default=[],
+        help="Additional offline directory for earlier experiments in the same registry",
     )
     p.add_argument("--port", type=int, default=18765)
     p.add_argument(
@@ -514,13 +640,24 @@ async def main():
     )
     args = p.parse_args()
     os.umask(0o077)
-    loop = asyncio.get_running_loop()
-    loop.set_default_executor(ThreadPoolExecutor(max_workers=WORKERS))
     config = (
         json.loads(args.config.read_text()) if args.config else dashboard_scenario()
     )
-    c = Controller(args.directory, config, catalog=Catalog.project(args.directory))
-    origin = f"http://127.0.0.1:{args.ui_port}"
+    c = Controller(
+        args.directory,
+        config,
+        catalog=Catalog.project(args.directory),
+        offline=args.config.parent / "offline" if args.config else None,
+        ray_workers=args.ray_workers,
+        worker_concurrency=args.worker_concurrency,
+    )
+    c.scoring_sources.extend(args.scoring_source)
+    await serve(c, args.port, args.ui_port)
+
+
+async def serve(c, port, ui_port, end=None):
+    loop = asyncio.get_running_loop()
+    origin = f"http://127.0.0.1:{ui_port}"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -528,7 +665,7 @@ async def main():
 
         def handle_api(self):
             if (
-                self.headers.get("Host") != f"127.0.0.1:{args.port}"
+                self.headers.get("Host") != f"127.0.0.1:{port}"
                 or self.headers.get("Origin", origin) != origin
             ):
                 self.send_error(403)
@@ -545,7 +682,7 @@ async def main():
                         and self.headers.get_content_type() == "application/json"
                     ):
                         length = int(self.headers.get("Content-Length", 0))
-                        if not 0 < length < 8192:
+                        if not 0 < length < 98304:
                             raise ValueError()
                         data = json.loads(self.rfile.read(length))
                         if not isinstance(data, dict):
@@ -586,11 +723,12 @@ async def main():
 
         do_GET = do_POST = do_OPTIONS = handle_api
 
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    end = asyncio.Event()
-    for sig in [signal.SIGTERM, signal.SIGINT]:
-        loop.add_signal_handler(sig, end.set)
+    if end is None:
+        end = asyncio.Event()
+        for sig in [signal.SIGTERM, signal.SIGINT]:
+            loop.add_signal_handler(sig, end.set)
     print("API ready", server.server_address, flush=True)
     await end.wait()
     server.shutdown()

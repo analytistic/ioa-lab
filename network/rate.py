@@ -1,19 +1,19 @@
-"""One FIFO admission queue per dashboard experiment, across all model adapters."""
+"""Rolling model quota shared by the experiments attached to one queue."""
 
-import asyncio
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
 
-
-class DispatchStopped(Exception):
-    """The operator stopped the run before this request was sent."""
+from .admission import DispatchStopped as DispatchStopped
+from .admission import ReadyQueue
+from .pacing import Pacer
 
 
 class ModelRate:
     WINDOW = 30 * 60
     DEFAULT = 120
     MIN, MAX, STEP = 10, 240, 5
+    world = None
 
     def __init__(self, db):
         self.db = db
@@ -29,44 +29,122 @@ class ModelRate:
         ).fetchone()
         self.limit = saved[0] if saved else self.DEFAULT
         self.cooldown = db.execute(
-            "SELECT coalesce(max(cooldown_until),0) FROM model_calls"
+            "SELECT coalesce(max(cooldown_until),0) FROM model_calls WHERE key_slot IS NULL AND status='error' AND error='RateLimited'"
         ).fetchone()[0]
         self.waiting = Counter()
-        self._queue = asyncio.Lock()
-        self._changed = asyncio.Event()
-        self._stopped = False
+        self.queue = ReadyQueue()
+        self.pacer = Pacer()
+        self.stopped = False
+        self.group = (self,)
+
+    @classmethod
+    def for_world(cls, world):
+        rate = cls(world.db)
+        rate.bind(world)
+        initial = world.config.get("study", {}).get("rpm")
+        if (
+            initial is not None
+            and not world.db.execute("SELECT 1 FROM rpm_changes LIMIT 1").fetchone()
+        ):
+            rate.set_limit(
+                min(initial, rate.maximum)
+                if world.catalog and world.catalog.pool.capacity
+                else initial
+            )
+        return rate
+
+    def bind(self, world):
+        self.world = world
+        if world.catalog:
+            world.catalog.pool.restore(self.db)
+
+    def route_delay(self, actor, now):
+        w = self.world
+        if not w or not w.catalog or not w.catalog.pool.routes:
+            return 0.0
+        model = w.agents[actor].get("model") or w.config.get("model")
+        return w.catalog.pool.choose(model, now)[0]
+
+    @property
+    def maximum(self):
+        if not self.world or not self.world.catalog:
+            return self.MAX
+        capacity = self.world.catalog.pool.capacity
+        return max(self.MIN, capacity - capacity % self.STEP) if capacity else self.MAX
+
+    def refresh(self):
+        if self.limit > self.maximum:
+            self.set_limit(self.maximum)
+        else:
+            self.queue.wake()
+
+    @staticmethod
+    def share(*rates, limit=None):
+        """Link idle experiments. Stops and per-actor wait counters stay local."""
+        if not rates or any(rate.waiting for rate in rates):
+            raise ValueError("Expected idle rate controllers")
+        cooldown = max(r.cooldown for r in rates)
+        pacer = Pacer()
+        for rate in rates:
+            rate.group = rates
+            rate.queue = rates[0].queue
+            rate.pacer = pacer
+            rate.cooldown = cooldown
+        rates[0].set_limit(rates[0].limit if limit is None else limit)
 
     def set_limit(self, value):
         if (
             type(value) is not int
-            or not self.MIN <= value <= self.MAX
+            or not self.MIN <= value <= self.maximum
             or value % self.STEP
         ):
             raise ValueError("Invalid RPM")
-        if value == self.limit:
+        if all(rate.limit == value for rate in self.group):
+            self.queue.wake()
             return
-        with self.db:
-            self.db.execute(
-                "INSERT INTO rpm_changes(changed,rpm) VALUES(?,?)", (time.time(), value)
-            )
-        self.limit = value
-        self._changed.set()
+        now = time.time()
+        pacer = Pacer()
+        for rate in self.group:
+            rate.pacer = pacer
+            if rate.limit != value:
+                with rate.db:
+                    rate.db.execute(
+                        "INSERT INTO rpm_changes(changed,rpm) VALUES(?,?)", (now, value)
+                    )
+                rate.limit = value
+        self.queue.wake()
 
     def defer(self, until):
-        # Pauses dispatch only. Active requests and non-model work continue.
         if until > self.cooldown:
-            self.cooldown = until
-            self._changed.set()
+            pacer = Pacer()
+            for rate in self.group:
+                rate.pacer = pacer
+                rate.cooldown = until
+            self.queue.wake()
 
     def start(self):
-        self._stopped = False
+        self.stopped = False
 
     def stop(self):
-        self._stopped = True
-        self._changed.set()
+        self.stopped = True
+        self.queue.wake()
 
     def state(self):
         now = time.time()
+        out = self._local_state(now)
+        if len(self.group) > 1:
+            out["local_actual"] = out["actual"]
+            for other in self.group:
+                if other is self:
+                    continue
+                peer = other._local_state(now)
+                for key in ("actual", "total_429_30m", "waiting"):
+                    out[key] += peer[key]
+                out["points_429"].extend(peer["points_429"])
+            out["points_429"].sort(key=lambda point: point["ts"])
+        return out
+
+    def _local_state(self, now):
         count = self.db.execute(
             "SELECT count(*) FROM model_calls WHERE started>? AND started<=?",
             (now - 60, now),
@@ -106,42 +184,51 @@ class ModelRate:
             waiting=self.waiting.total(),
             by_actor=dict(self.waiting),
             min=self.MIN,
-            max=self.MAX,
+            max=self.maximum,
             step=self.STEP,
         )
 
+    def record(self, started):
+        self.pacer.record(started, self.limit)
+
     def delay(self, now):
-        # Space calls evenly and respect the rolling window after a reduction,
-        # a restart or a switch back to this experiment.
-        recent = self.db.execute(
-            "SELECT started FROM model_calls WHERE started>? ORDER BY started DESC LIMIT ?",
-            (now - 60, self.limit),
-        ).fetchall()
-        if not recent:
-            return max(0, self.cooldown - now)
-        next_time = recent[0][0] + 60 / self.limit
-        if len(recent) == self.limit:
-            next_time = max(next_time, recent[-1][0] + 60)
-        return max(0, next_time - now, self.cooldown - now)
+        # The hard window is always based on actual starts, including failures.
+        # For one experiment read only the two boundary timestamps from the
+        # index, rather than copying every call into Python on every wake-up.
+        if len(self.group) == 1:
+            last, edge = self.db.execute(
+                """SELECT (SELECT max(started) FROM model_calls),
+                          (SELECT started FROM model_calls
+                           ORDER BY started DESC LIMIT 1 OFFSET ?)""",
+                (self.limit - 1,),
+            ).fetchone()
+        else:
+            recent = sorted(
+                (
+                    r[0]
+                    for rate in self.group
+                    for r in rate.db.execute(
+                        "SELECT started FROM model_calls WHERE started>? ORDER BY started DESC LIMIT ?",
+                        (now - 60, self.limit),
+                    )
+                ),
+                reverse=True,
+            )
+            last = recent[0] if recent else None
+            edge = recent[self.limit - 1] if len(recent) >= self.limit else None
+        next_time = self.cooldown
+        if last is not None and last > now - 60:
+            next_time = max(next_time, self.pacer.ready_at(last, self.limit))
+        if edge is not None:
+            next_time = max(next_time, edge + 60)
+        return max(0, next_time - now)
 
     @asynccontextmanager
-    async def admit(self, actor):
-        # Only the head sleeps on a timer. The mutex is released as soon as
-        # the call is recorded, before any provider or tool I/O.
+    async def admit(self, actor, *, available=lambda: True):
         self.waiting[actor] += 1
         try:
-            async with self._queue:
-                while not self._stopped:
-                    delay = self.delay(time.time())
-                    if not delay:
-                        yield
-                        return
-                    self._changed.clear()
-                    try:
-                        await asyncio.wait_for(self._changed.wait(), delay)
-                    except TimeoutError:
-                        pass
-                raise DispatchStopped
+            async with self.queue.turn(actor, available, self):
+                yield
         finally:
             self.waiting[actor] -= 1
             if not self.waiting[actor]:

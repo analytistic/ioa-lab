@@ -1,7 +1,7 @@
 // Only the selected sidebar view loads history. The graph keeps polling independently.
 const inspectPanel = $("inspection");
 const labels = {
-  infer: "推理", rpm_wait: "等 RPM", tool: "工具", message: "消息", retry: "重试",
+  infer: "推理", rpm_wait: "排队中", tool: "工具", message: "消息", retry: "重试",
   done: "结束", model: "切换模型", excluded: "旧版重复任务已排除",
 };
 const messageKinds = {
@@ -199,13 +199,13 @@ function reportHtml(d) {
   }
   if (d.social) {
     const s=d.social;
-    html+='<h3>智能体社区</h3>'+kv("原创帖子",s.posts)+kv("转发",s.reposts)
+    html+='<h3>智能体社区</h3>'+(s.official ? kv("官网帖",s.official) : "")+kv("原创帖子",s.posts)+kv("转发",s.reposts)
       +kv("评论",s.comments)+kv("点赞",s.likes)+kv("关注关系",s.follows)
       +kv("工具返回的帖子与评论次数",s.reads);
   }
   html+='<h3>任务结束进度</h3>';
   for(const x of d.owners)html+=kv(displayName(x.owner),x.completed+" / "+x.total);
-  const metrics={message:"消息等候",rpm_wait:"等 RPM",infer:"模型请求",tool:"工具执行"};
+  const metrics={message:"消息等候",rpm_wait:"排队中",infer:"模型请求",tool:"工具执行"};
   html+='<h3>各阶段耗时</h3><div class="latency"><span>阶段</span><span>中位数</span><span>P95</span></div>';
   const timing=(label,t)=>`<div class="latency"><span>${esc(label)}</span><b>${durationText(t?.p50_ms)}</b><b>${durationText(t?.p95_ms)}</b></div>`;
   for(const [k,v] of Object.entries(metrics))html+=timing(v,d.phases[k]);

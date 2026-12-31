@@ -242,6 +242,9 @@ async def turn(v, *, agents, world=None):
         return send("wait", "Waiting for the remaining responses.")
     if "initiative" in v:
         result = independent_demo.research(v)
+        peer = result[0]["to"]
+        if world and peer in world.ips and peer not in v["targets"]:
+            await discover(world, v, peer)
         if (
             world is not None
             and world.config.get("social")

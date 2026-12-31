@@ -1,0 +1,681 @@
+/* The knowledge sky shares the sidebar with the monitor. The network keeps
+   its full canvas, including while a concept or its sources are open. */
+main .toolsbar {
+  display: flex;
+  align-items: center;
+}
+body:not(.closed) #kgLaunch {
+  display: none;
+}
+#kgDock {
+  --kg-b: #76baff;
+  --kg-r: #5fdfbc;
+  --kg-f: #cba2ff;
+  --kg-x: #ffcb72;
+  --kg-border: color-mix(in srgb, var(--text) 13%, transparent);
+  --kg-soft: color-mix(in srgb, var(--text) 6%, transparent);
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--graph);
+  border-top: 1px solid var(--kg-border);
+}
+[data-theme="light"] #kgDock {
+  --kg-b: #2368b7;
+  --kg-r: #007b65;
+  --kg-f: #8754ba;
+  --kg-x: #ac6603;
+}
+#kgDock:has(#kgSelection:not([hidden])) {
+  flex: 1;
+}
+aside:has(#kgSelection:not([hidden]))
+  > :is(#intro, #detail, #inspection, #communityPanel) {
+  display: none;
+}
+#kgDock button {
+  padding: 0 5px;
+  height: 24px;
+  font-size: inherit;
+  color: var(--muted);
+}
+#kgDock button:hover:not(:disabled),
+#kgDock button:focus-visible {
+  color: var(--text);
+  background: var(--kg-soft);
+}
+#kgDock svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kg-bar,
+.kg-time,
+.kg-totals,
+.kg-between,
+#kgNotice,
+#kgKey {
+  display: flex;
+  align-items: center;
+}
+.kg-bar {
+  flex: none;
+  height: 35px;
+  padding: 0 10px;
+  gap: 5px;
+}
+.kg-bar strong {
+  font-size: 13px;
+  color: var(--text);
+  font-weight: 550;
+}
+#kgDock #kgToggle {
+  gap: 4px;
+  padding-left: 0;
+}
+#kgToggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+#kgMode {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#kgDock #kgReturn,
+#kgDock #kgPreview {
+  color: var(--blue);
+  font-size: 11px;
+}
+#kgToggle[aria-expanded="false"] ~ :is(#kgReturn, #kgFind) {
+  display: none;
+}
+#kgNotice {
+  font-size: 11px;
+  color: var(--muted);
+  flex-wrap: wrap;
+  padding: 0 10px 8px 15px;
+  justify-content: space-between;
+  gap: 4px;
+}
+#kgNote:empty {
+  display: none;
+}
+#kgNote {
+  overflow-wrap: anywhere;
+}
+.kg-field {
+  position: relative;
+  height: clamp(102px, 18dvh, 212px);
+  overflow: hidden;
+}
+#kgSky {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+#kgSky:active {
+  cursor: grabbing;
+}
+.kg-controls {
+  position: absolute;
+  right: 6px;
+  top: 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border-radius: 4px;
+}
+@media (hover: hover) {
+  .kg-controls:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .kg-field:hover .kg-controls {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+#kgDock .kg-controls button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 15px;
+}
+.kg-controls svg {
+  width: 13px;
+  height: 13px;
+}
+#kgTip {
+  position: absolute;
+  pointer-events: none;
+  max-width: calc(100% - 12px);
+  border: 1px solid var(--kg-border);
+  border-radius: 4px;
+  background: var(--panel);
+  padding: 4px 7px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#kgSearch {
+  position: absolute;
+  inset: 2px 10px 3px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+#kgDock #kgQuery,
+#kgMatches {
+  width: 100%;
+  background: var(--panel);
+  pointer-events: auto;
+  border: 1px solid var(--kg-border);
+  border-radius: 5px;
+}
+#kgDock #kgQuery {
+  cursor: text;
+  flex: none;
+  padding: 0 8px;
+}
+#kgMatches {
+  margin-top: 3px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#kgDock #kgMatches button {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  justify-content: space-between;
+  color: var(--text);
+}
+#kgMatches button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#kgMatches small,
+#kgMatches > span {
+  font-size: 11px;
+  color: var(--muted);
+}
+#kgMatches > span {
+  display: block;
+  padding: 8px;
+}
+#kgKey {
+  gap: 5px;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+  padding: 5px 14px 6px;
+}
+#kgKey span::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 2px;
+  margin-right: 4px;
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+  background: var(--kg-b);
+}
+#kgKey span:nth-child(2)::before {
+  background: var(--kg-r);
+}
+#kgKey span:nth-child(3)::before {
+  background: var(--kg-f);
+}
+#kgKey #kgCrossKey::before {
+  background: var(--kg-x);
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+#kgKey span {
+  white-space: nowrap;
+}
+.kg-clock {
+  padding: 0 14px 9px;
+}
+.kg-time {
+  height: 24px;
+  gap: 3px;
+}
+#kgDock #kgPlay {
+  font-size: 10px;
+  color: var(--blue);
+}
+#kgDock :is(#kgPrev, #kgNext) {
+  font-size: 18px;
+  width: 19px;
+  line-height: 1;
+}
+#kgDayLabel {
+  font-size: 12px;
+  white-space: nowrap;
+}
+#kgDock #kgFollow {
+  margin-left: auto;
+  color: var(--blue);
+  padding: 0;
+  font-size: 11px;
+}
+#kgDock #kgFollow:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+.kg-track { position: relative; }
+#kgNow {
+  position: absolute;
+  top: 3px;
+  left: calc(4.5px + (100% - 9px) * var(--today));
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--kg-x);
+  box-shadow: 0 0 0 1px var(--graph);
+  pointer-events: none;
+}
+#kgDock #kgDay {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 16px;
+  cursor: pointer;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--blue);
+}
+#kgDay::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    var(--blue) var(--progress),
+    var(--kg-border) var(--progress)
+  );
+}
+#kgDay::-webkit-slider-thumb {
+  appearance: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: -3px;
+  background: var(--blue);
+}
+#kgDay::-moz-range-track {
+  height: 3px;
+  background: var(--kg-border);
+}
+#kgDay::-moz-range-progress {
+  height: 3px;
+  background: var(--blue);
+}
+.kg-totals {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 10px;
+}
+#kgSelection {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-bottom: 1px solid var(--kg-border);
+}
+#kgSelection .kg-bar {
+  justify-content: space-between;
+  padding-left: 15px;
+}
+#kgDock #kgClose {
+  font-size: 18px;
+  font-weight: 300;
+}
+#kgInspector {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 15px 15px;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+#kgInspector button span {
+  min-width: 0;
+}
+.kg-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+@media (max-height: 650px) {
+  .kg-field {
+    height: 108px;
+  }
+  .kg-totals {
+    display: none;
+  }
+  .kg-bar {
+    height: 30px;
+  }
+}
+#kgInspector h3 {
+  font-size: 16px;
+  margin: 0;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.kg-domain {
+  font-size: 12px;
+  color: var(--kg-active);
+}
+.kg-sub,
+#kgInspector summary {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 12px 0 3px;
+}
+#kgInspector summary {
+  cursor: pointer;
+}
+.kg-meaning {
+  font-size: 13px;
+  line-height: 1.8;
+}
+.kg-version {
+  margin: 16px 0;
+  padding: 11px 13px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--kg-active) 7%, transparent);
+}
+.kg-version.pending {
+  border: 1px dashed var(--kg-active);
+  background: none;
+}
+.kg-version strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.kg-version b {
+  font-weight: 500;
+  color: var(--kg-active);
+}
+.kg-between,
+.kg-row {
+  font-size: 12px;
+  justify-content: space-between;
+  color: var(--muted);
+}
+.kg-row {
+  display: flex;
+  align-items: baseline;
+  margin: 10px 0;
+  gap: 12px;
+}
+.kg-row span:first-child {
+  flex: none;
+}
+.kg-row span:last-child {
+  text-align: right;
+  color: var(--text);
+}
+.kg-row a,
+.kg-more {
+  color: var(--blue);
+}
+.kg-connections,
+.kg-hint {
+  margin-top: 18px;
+  border-top: 1px solid var(--kg-border);
+}
+.kg-hint {
+  padding-top: 14px;
+  line-height: 1.7;
+}
+#kgDock :is(.kg-past, .kg-neighbor) {
+  width: 100%;
+  padding: 8px 5px;
+  min-height: 32px;
+  height: auto;
+  text-align: left;
+  justify-content: start;
+  white-space: normal;
+  font-size: 12px;
+}
+#kgDock .kg-past {
+  display: grid;
+  gap: 3px;
+}
+#kgDock .kg-past small,
+.kg-neighbor span:first-child,
+.kg-neighbor span:last-child {
+  color: var(--muted);
+  flex: none;
+  font-size: 11px;
+}
+.kg-neighbor span:last-child {
+  margin-left: auto;
+}
+#kgDock .kg-more {
+  font-size: 12px;
+}
+#kgSelection .kg-bar strong {
+  margin-right: auto;
+}
+#kgDock #kgBack {
+  margin-left: -5px;
+  color: var(--blue);
+}
+.kg-node-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.kg-node-scope {
+  color: var(--muted);
+  font-size: 11px;
+  margin: 2px 0 9px;
+}
+#kgDock .kg-edition,
+#kgDock .kg-edge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  height: auto;
+  text-align: left;
+  white-space: normal;
+  align-items: baseline;
+  justify-content: start;
+  gap: 4px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+#kgDock .kg-edition {
+  margin: 12px 0 15px;
+  padding: 8px 9px;
+  background: var(--kg-soft);
+  border: 1px solid var(--kg-border);
+}
+#kgDock .kg-edition:hover {
+  border-color: var(--blue);
+}
+.kg-edition span:nth-child(2) {
+  color: var(--blue);
+}
+.kg-edition strong {
+  grid-column: 1/-1;
+  font-weight: 500;
+  color: var(--text);
+  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kg-edges .kg-sub {
+  border-top: 1px solid var(--kg-border);
+  padding-top: 11px;
+}
+#kgDock .kg-edge {
+  padding: 7px 5px 8px;
+  margin-inline: -5px;
+  width: calc(100% + 10px);
+}
+.kg-edge-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+.kg-edge-title::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: var(--edge-color);
+  border-radius: 50%;
+  vertical-align: 2px;
+  margin-right: 6px;
+}
+.kg-edge small {
+  font-size: 11px;
+}
+.kg-reason {
+  grid-column: 1/-1;
+  padding-left: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+#kgReader {
+  padding: 0;
+  max-width: none;
+  width: min(725px, 94vw);
+  height: min(790px, 88dvh);
+  color: var(--text);
+  overflow: hidden;
+  border-color: var(--line);
+  border-radius: 12px;
+}
+#kgReader[open] {
+  display: flex;
+  flex-direction: column;
+}
+#kgReader::backdrop {
+  background: #05090f87;
+  backdrop-filter: blur(3px);
+}
+.kg-doc-head,
+.kg-doc-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.kg-doc-head {
+  padding: 19px 24px 14px;
+  justify-content: space-between;
+}
+#kgDocMeta {
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#kgDocTitle {
+  margin: 5px 0 0;
+  font-size: 16px;
+  font-weight: 550;
+  letter-spacing: normal;
+  color: var(--text);
+  line-height: 1.5;
+  text-transform: none;
+}
+#kgReader button {
+  margin: 0;
+  height: 28px;
+  color: var(--blue);
+  font-size: 12px;
+}
+#kgReader #kgDocClose {
+  font-size: 21px;
+  color: var(--muted);
+  flex: none;
+}
+.kg-doc-tools {
+  flex-wrap: wrap;
+  padding: 7px 24px;
+  gap: 2px;
+  border-block: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+#kgDocNode {
+  margin-right: auto;
+  font-size: 12px;
+  font-weight: 550;
+}
+#kgReader #kgDocTarget {
+  background: color-mix(in srgb, var(--blue) 11%, transparent);
+}
+#kgDocText {
+  overflow: auto;
+  flex: 1;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 20px clamp(19px, 5vw, 50px) 42px;
+  font-size: 14px;
+  line-height: 1.85;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#kgDocText p {
+  margin: 0 0 15px;
+}
+#kgDocText .kg-insert {
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+  color: color-mix(in srgb, var(--text) 86%, var(--muted));
+}
+#kgDocText :is(.kg-target, .kg-anchor) {
+  margin-inline: -12px;
+  padding: 12px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+#kgDocText .kg-target {
+  color: var(--text);
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+}
+#kgDocText :is(.kg-target, .kg-anchor)::before {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 4px;
+  color: var(--muted);
+  content: "所在原段";
+}
+#kgDocText .kg-target::before {
+  content: "当前知识 · 机构新增段";
+  color: var(--blue);
+  font-weight: 600;
+}

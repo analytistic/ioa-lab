@@ -3,16 +3,17 @@
 import json
 
 
-def setup(db, ips, owners):
+def setup(db, ips, owners, queue_context):
+    db.create_function("queue_context", 2, queue_context, deterministic=True)
     db.executescript("""
     CREATE TABLE IF NOT EXISTS nodes(name TEXT PRIMARY KEY,ip TEXT UNIQUE NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(actor TEXT,ip TEXT,through_seq INTEGER,summary TEXT,PRIMARY KEY(actor,ip));
     CREATE TABLE IF NOT EXISTS memories(actor TEXT,scope TEXT,seq INTEGER,body TEXT,PRIMARY KEY(actor,scope,seq));
+    CREATE TABLE IF NOT EXISTS owner_archives(actor TEXT,seq INTEGER PRIMARY KEY,payload TEXT);
     CREATE INDEX IF NOT EXISTS reply_lookup ON inbox(reply) WHERE kind='reply';
     CREATE TABLE IF NOT EXISTS delegates(
       child INTEGER PRIMARY KEY,parent INTEGER NOT NULL,agent TEXT NOT NULL,peer TEXT NOT NULL,
-      result INTEGER UNIQUE,closed INTEGER);
-    CREATE UNIQUE INDEX IF NOT EXISTS delegating ON delegates(agent,peer) WHERE closed IS NULL;
+      result INTEGER UNIQUE,closed INTEGER,queue_context TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS by_parent ON delegates(parent);
     CREATE TABLE IF NOT EXISTS consultations(
       request INTEGER PRIMARY KEY,task TEXT NOT NULL,agent TEXT NOT NULL,peer TEXT NOT NULL,
@@ -54,6 +55,24 @@ def setup(db, ips, owners):
             if field not in columns:
                 datatype = "BLOB" if field == "sdk_task" else "TEXT"
                 db.execute(f"ALTER TABLE inbox ADD COLUMN {field} {datatype}")
+        # Upgrade suspended calls in place. The original peer remains the
+        # source address used for routing, permissions and reply delivery.
+        if "queue_context" not in {
+            r[1] for r in db.execute("PRAGMA table_info(delegates)")
+        }:
+            db.execute(
+                "ALTER TABLE delegates ADD COLUMN queue_context TEXT NOT NULL DEFAULT ''"
+            )
+            db.execute("""
+                UPDATE delegates SET queue_context=queue_context(agent,
+                    (SELECT thread FROM inbox WHERE id=delegates.parent))
+                WHERE closed IS NULL
+            """)
+        db.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS delegating_lane
+            ON delegates(agent,peer,queue_context) WHERE closed IS NULL
+        """)
+        db.execute("DROP INDEX IF EXISTS delegating")
         db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS sdk_requests ON inbox(sdk_id) WHERE kind='request'"
         )

@@ -1,6 +1,6 @@
 // A node may be running its own task alongside several external requests.
 const phaseLabels = {
-  rpm_wait: "等 RPM", infer: "推理中", tool: "工具", demo: "演示中",
+  rpm_wait: "排队中", infer: "推理中", tool: "工具", demo: "演示中",
   preparing: "准备中", finishing: "收尾中",
 };
 const toolLabels = {
@@ -18,50 +18,90 @@ function phaseLabel(a) {
 }
 
 function activityLane(n, a) {
+  if (a.slot < 0) return "外部等待" + (a.peer ? " · " + (by[a.peer]?.label || a.peer) : "");
   if (a.slot) return "外部 " + a.slot + (a.peer ? " · " + (by[a.peer]?.label || a.peer) : "");
   return n.role === "user" ? "用户对话" : n.role === "personal" ? "主人任务" : "自主研究";
 }
 
 function activityTitle(n, a) {
-  return activityLane(n, a) + " · " + phaseLabel(a) + (a.model ? " · " + a.model : "") + " · " + a.seconds + " 秒 · #" + a.msg;
+  return activityLane(n, a) + " · " + phaseLabel(a) + (a.model ? " · " + a.model : "") +
+    (a.process_id ? " · Worker PID " + a.process_id : "") + " · #" + a.msg;
+}
+
+function waitingCount(n, externalOnly = false) {
+  return (n.activity || []).filter(a => a.phase === "rpm_wait" && (!externalOnly || a.slot !== 0)).length;
+}
+
+function activitySummary(n) {
+  if (n.paused) return "已暂停";
+  const waiting = waitingCount(n);
+  const processing = n.active - waiting;
+  const parts = [
+    processing > 0 && "处理中 " + processing,
+    waiting && "排队 " + waiting,
+    n.queue && "收件箱 " + n.queue,
+  ].filter(Boolean);
+  if (parts.length) return parts.join(" · ");
+  return agendaDone(n) ? "清单已结束" : state.status === "idle" ? "未运行" : n.failed ? "待重试" : "空闲";
 }
 
 function renderNodeActivity(n, el) {
   const rows = n.activity || [];
   const local = n.role === "personal" || n.role === "user" || !!n.initiative;
-  const slots = new Map(rows.map(a => [a.slot, a]));
+  const slots = new Map(rows.filter(a => a.slot >= 0).map(a => [a.slot, a]));
+  const waiting = rows.filter(a => a.slot < 0 && a.phase === "rpm_wait").length;
   const title = [n.label, n.ip, n.paused ? "已暂停" : "",
+    n.process_id && "PID " + n.process_id,
     n.role !== "user" && "对外 " + n.remote_active + "/" + n.capacity,
-    n.queue && "排队 " + n.queue,
+    waiting && "外部排队 " + waiting + " 条，不占执行位",
+    n.queue && "收件箱待处理 " + n.queue + " 条（含等待重试的消息）",
+    n.failed && "有失败记录的未完成消息 " + n.failed + " 条",
     n.awaiting_owner && "待主人确认 " + n.awaiting_owner,
   ].filter(Boolean).join(" · ");
-  el.title = [title, ...rows.map(a => activityTitle(n, a))].join("\n");
-  el.setAttribute("aria-label", n.label);
-  el.setAttribute("aria-description", el.title);
+  const description = [title, ...rows.map(a => activityTitle(n, a))].join("\n");
+  if (el.title !== description) {
+    el.title = description;
+    el.setAttribute("aria-description", description);
+  }
+  el.classList.toggle("hasMail", n.queue > 0);
+  // A queue can exceed capacity. Keep it separate from occupied slots.
+  const badge = el.querySelector(".waiting");
+  badge.hidden = !waiting;
+  if (waiting && badge.textContent !== String(waiting)) badge.textContent = waiting;
   // Slot zero belongs to the user, owner or independent project.
   // When shrinking capacity keep previously assigned slot numbers until they drain.
   const count = n.role === "user" ? 0 : Math.max(n.capacity, ...slots.keys());
   const strip = el.querySelector(".slots");
-  strip.classList.toggle("dense", count > 12);
-  let html = "";
-  for (let i = local ? 0 : 1; i <= count; ++i) {
+  // CSS wraps external slots in rows of five. Slot zero stays beside the grid.
+  strip.classList.toggle("with-main", local && count > 0);
+  strip.classList.toggle("dense", count > 15);
+  const first = local ? 0 : 1;
+  const length = Math.max(0, count - first + 1);
+  while (strip.childElementCount > length) strip.lastElementChild.remove();
+  while (strip.childElementCount < length) strip.append(document.createElement("i"));
+  for (let i = first; i <= count; ++i) {
     const a = slots.get(i);
-    const phase = a?.phase || "idle";
-    const hint = activityLane(n, a || {slot:i}) + " · " + (a ? phaseLabel(a) : "空闲");
-    html += `<i data-phase="${phase}" title="${esc(hint)}"></i>`;
+    const phase = a?.phase || (i > n.capacity ? "retired" : "idle");
+    const hint = activityLane(n, a || {slot:i}) + " · " + (a ? phaseLabel(a) : "空位") +
+      (waiting ? " · 外部排队 " + waiting : "") + (n.queue ? " · 收件箱 " + n.queue : "");
+    const cell = strip.children[i - first];
+    if (cell.dataset.phase !== phase) cell.dataset.phase = phase;
+    if (cell.title !== hint) cell.title = hint;
   }
-  if (strip.innerHTML !== html) strip.innerHTML = html;
 }
 
 function activityDetails(n) {
   const recent = n.last_tool;
   const lanes = (n.activity || []).map(a =>
-    `<div class="activityRow" title="${esc(activityTitle(n, a))}">
+    `<div class="activityRow" data-msg="${a.msg}" title="${esc(activityTitle(n, a))}">
        <span>${esc(activityLane(n, a))}</span>
        <span data-phase="${a.phase}">${esc(phaseLabel(a))}</span>
        <time>${a.seconds}s</time>
      </div>`
   );
+  if (n.queue) {
+    lanes.unshift(`<div class="activityRow"><span>收件箱</span><span>待处理</span><time>${n.queue} 条</time></div>`);
+  }
   if (recent) {
     const stamp = new Date(recent.at * 1000).toTimeString().slice(0, 8);
     lanes.push(`<div class="activityRow recentTool" title="消息 #${recent.msg}">

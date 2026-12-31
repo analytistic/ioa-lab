@@ -20,6 +20,23 @@ def public(ip):
 
 
 class Workspaces(unittest.IsolatedAsyncioTestCase):
+    def test_independent_own_search_cache(self):
+        from network.ray_pool import workspace_scope
+
+        main = dict(
+            public(None),
+            service_mode="individual",
+            session={"ip": None, "contextId": "venue/main"},
+            event={"kind": "initiative"},
+        )
+        key = workspace.context_key("db", workspace_scope(main))
+        main["event"]["kind"] = "reply"
+        self.assertEqual(key, workspace.context_key("db", workspace_scope(main)))
+        self.assertNotEqual(key, workspace.context_key("db", public("10.0.0.1")))
+        self.assertNotEqual(key, workspace.context_key("other", main))
+        with self.assertRaisesRegex(ValueError, "Missing session IP"):
+            workspace.context_key("db", dict(main, original_request=True))
+
     def test_scopes(self):
         a = public("10.0.0.1")
         b = public("10.0.0.2")
@@ -100,6 +117,35 @@ class Workspaces(unittest.IsolatedAsyncioTestCase):
                     workspace.volume(ns, a),
                     workspace.volume(ns, other),
                 ],
+                capture_output=True,
+            )
+
+    @unittest.skipUnless(
+        os.getenv("IOA_TEST_DOCKER") == "1", "Docker integration disabled"
+    )
+    def test_scientific_computing(self):
+        ns = uuid.uuid4().hex
+        view = public("10.0.0.1")
+        try:
+            result = workspace.run(
+                ns,
+                view,
+                "python",
+                """
+from scipy.stats import binomtest
+from sklearn.metrics import precision_score, recall_score
+
+truth = [1, 1, 1, 0]
+predicted = [1, 0, 0, 1]
+assert precision_score(truth, predicted) == 1 / 2
+assert recall_score(truth, predicted) == 1 / 3
+assert binomtest(3, 3).pvalue == 0.25
+""",
+            )
+            self.assertEqual(result["exit_code"], 0, result)
+        finally:
+            subprocess.run(
+                ["docker", "volume", "rm", workspace.volume(ns, view)],
                 capture_output=True,
             )
 

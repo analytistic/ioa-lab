@@ -11,6 +11,7 @@ from . import storage
 from .drivers import for_world
 from .models import Catalog
 from .routing import context_id
+from .worker_config import worker_argument
 from .world import World
 
 
@@ -66,6 +67,10 @@ async def serve(a):
     with World(a.db, config, **opts) as w:
         if w.backend == "model":
             w.catalog = catalog or model_settings(w.config)
+            if "rpm" in w.config.get("study", {}):
+                from .rate import ModelRate
+
+                w.rate = ModelRate.for_world(w)
             if not w.config.get("model"):
                 w.config["model"] = w.catalog.default()
         decide = for_world(w)
@@ -74,6 +79,8 @@ async def serve(a):
         def drain():
             if not stop.is_set():
                 print("停止接新消息，等待已发出的调用结束。", flush=True)
+            if w.rate:
+                w.rate.stop()
             stop.set()
 
         loop = asyncio.get_running_loop()
@@ -88,6 +95,8 @@ async def serve(a):
                 a.continuous,
                 stop,
                 experiment=not (a.once or a.continuous),
+                ray_workers=a.ray_workers,
+                worker_concurrency=a.worker_concurrency,
             )
         finally:
             status(w.db)
@@ -119,8 +128,13 @@ def main():
             )
             s.add_argument("--backend", choices=["fixture", "model"], required=True)
         if name in ("start", "resume"):
+            worker_argument(s)
             s.add_argument("--limit", type=int)
-            s.add_argument("--workers", type=int, default=8)
+            s.add_argument(
+                "--workers",
+                type=int,
+                help="Optional ceiling on concurrent channel handlers",
+            )
             policy = s.add_mutually_exclusive_group()
             policy.add_argument(
                 "--once", action="store_true", help="用户和独立研究清单都只运行一轮"

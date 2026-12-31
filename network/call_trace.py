@@ -22,19 +22,35 @@ def setup(db):
         for col in ("retry_delay", "retry_after", "cooldown_until"):
             if col not in columns:
                 db.execute(f"ALTER TABLE model_calls ADD COLUMN {col} REAL")
+        if "key_slot" not in columns:
+            db.execute("ALTER TABLE model_calls ADD COLUMN key_slot TEXT")
         if "generation" not in columns:
             db.execute("ALTER TABLE model_calls ADD COLUMN generation TEXT")
         # Only an exclusive runner can reopen a world. An interrupted call is not a turn.
         db.execute("""UPDATE model_calls SET status='interrupted'
-                      WHERE status IN ('started','returned') AND turn IS NULL""")
+                      WHERE status IN ('started','returned','reviewed') AND turn IS NULL""")
 
 
 def resolve(db, msg, *, turn=None, error=None):
     db.execute(
         """UPDATE model_calls SET status=?,turn=?,error=?
-           WHERE msg=? AND status='returned' AND turn IS NULL""",
-        ("committed" if turn is not None else "rejected", turn, error, msg),
+           WHERE msg=? AND turn IS NULL AND
+             (status='returned' OR (status='decided' AND ? IS NOT NULL))""",
+        ("committed" if turn is not None else "rejected", turn, error, msg, turn),
     )
+
+
+def pending_done(world, view):
+    """Archive retries must never ask the user to make a second decision."""
+    row = world.db.execute(
+        """SELECT output,usage FROM model_calls WHERE msg=? AND actor=? AND task=?
+           AND status='decided' AND turn IS NULL""",
+        (view["event"]["id"], view["name"], view["event"]["task"]),
+    ).fetchone()
+    if row:
+        from harness import parse
+
+        return parse(row["output"]), json.loads(row["usage"])
 
 
 def previous(world, view):
@@ -57,14 +73,16 @@ def previous(world, view):
         from harness import parse
 
         trace.append(
-            dict(
-                action=parse(row["output"]),
-                usage=json.loads(row["usage"]),
-                result=json.loads(row["result"]),
-            )
+            {
+                "action": parse(row["output"]),
+                "usage": json.loads(row["usage"]),
+                "result": json.loads(row["result"]),
+            }
         )
         return trace, None
-    if row["error"] == "JSONDecodeError":
+    if row["error"] == "AttachmentError":
+        reason = "file"
+    elif row["error"] == "JSONDecodeError":
         reason = "json"
     elif row["error"] == "ValueError":
         try:
@@ -85,7 +103,7 @@ def previous(world, view):
 
 
 @asynccontextmanager
-async def admission(world, view):
+async def admission(world, view, flight=None):
     # Only queue entry needs a separate write. Close the wait and open
     # inference atomically with the original call record.
     async with AsyncExitStack() as stack:
@@ -102,13 +120,14 @@ async def admission(world, view):
                         view["name"],
                         "rpm_wait",
                     )
-            try:
-                await stack.enter_async_context(world.rate.admit(view["name"]))
-            except (Exception, asyncio.CancelledError) as exc:
+        try:
+            await stack.enter_async_context(world.operations.reserve(view, flight))
+        except (Exception, asyncio.CancelledError) as exc:
+            if wait_id is not None:
                 async with world.write_lock:
                     with world.db:
                         observations.finish(world.db, wait_id, type(exc).__name__)
-                raise
+            raise
         yield wait_id
 
 
@@ -132,7 +151,7 @@ async def tool_started(world, view, capture, tool):
 
 
 @asynccontextmanager
-async def record(world, view, step, adapter, model, messages):
+async def record(world, view, step, adapter, model, messages, *, flight=None):
     """Persist input before dispatch and raw assistant text even on JSON errors."""
     capture = {}
     if world is None:
@@ -140,13 +159,24 @@ async def record(world, view, step, adapter, model, messages):
         return
     db = world.db
     msg = view["event"]["id"]
-    async with admission(world, view) as wait_id, world.write_lock:
+    async with admission(world, view, flight) as wait_id, world.write_lock:
         # Take one model snapshot at admission, including retries and tool follow-ups.
         model = world.agents[view["name"]].get("model") or model
         capture["model"] = model
         generation = {}
+        slot = ""
         if world.catalog:
-            profile = world.catalog.get(model)
+            delay, slot = world.catalog.pool.choose(model, time.time())
+            if delay:
+                # A live model edit raced admission. Return the operation to
+                # the existing inbox without ever sending an over-budget call.
+                from .admission import DispatchStopped
+
+                with db:
+                    if wait_id is not None:
+                        observations.finish(db, wait_id)
+                raise DispatchStopped
+            profile = world.catalog.get(model, slot)
             if not profile.enabled:
                 raise ValueError("Model disabled")
             if profile.revision or world.catalog.defaults:
@@ -157,15 +187,20 @@ async def record(world, view, step, adapter, model, messages):
         if view.get("role") == "user":
             # Trace metadata only. Provider options come from the model profile.
             generation["user_prompt"] = user_prompt.VERSION
+            if view.get("user_stage"):
+                generation["user_stage"] = view["user_stage"]
         with db:
             if wait_id is not None:
                 observations.finish(db, wait_id)
-            attempt = db.execute(
-                "SELECT coalesce(max(attempt),0) FROM model_calls WHERE msg=?", (msg,)
-            ).fetchone()[0] + int(step == 0)
+            last = db.execute(
+                "SELECT attempt,step FROM model_calls WHERE msg=? ORDER BY attempt DESC,step DESC LIMIT 1",
+                (msg,),
+            ).fetchone()
+            attempt = last[0] + int(step <= last[1]) if last else 1
+            started = time.time()
             row = db.execute(
-                """INSERT INTO model_calls(msg,actor,task,attempt,step,adapter,model,started,prompt,generation,status)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,'started')""",
+                """INSERT INTO model_calls(msg,actor,task,attempt,step,adapter,model,started,prompt,generation,key_slot,status)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,'started')""",
                 (
                     msg,
                     view["name"],
@@ -174,14 +209,19 @@ async def record(world, view, step, adapter, model, messages):
                     step,
                     adapter,
                     model,
-                    time.time(),
+                    started,
                     dumps(messages),
                     dumps(generation),
+                    slot or None,
                 ),
             ).lastrowid
             capture["phase_id"] = observations.log(
                 db, view["event"].get("task"), msg, view["name"], "infer", call_id=row
             )
+        if world.rate is not None:
+            world.rate.record(started)
+        if world.catalog:
+            world.catalog.pool.record(model, slot, started)
     world.activity.phase(msg, "infer")
     error = None
     retry_delay = retry_after = until = None
@@ -196,8 +236,13 @@ async def record(world, view, step, adapter, model, messages):
             retry_after = exc.retry_after
             _, retry_delay = backoff(db, msg, exc)
             until = exc.cooldown_until = time.time() + retry_delay
+            if world.catalog:
+                world.catalog.pool.defer(model, slot, time.time(), until)
             if world.rate is not None:
-                world.rate.defer(until)
+                if slot:
+                    world.rate.queue.wake()
+                else:
+                    world.rate.defer(until)
         raise
     finally:
         ended = time.time()
@@ -213,7 +258,11 @@ async def record(world, view, step, adapter, model, messages):
                         capture.get("output"),
                         dumps(capture.get("usage")),
                         dumps(capture.get("result")),
-                        "error" if error else "returned",
+                        "error"
+                        if error
+                        else "decided"
+                        if capture.get("decided")
+                        else "returned",
                         error,
                         retry_delay,
                         retry_after,

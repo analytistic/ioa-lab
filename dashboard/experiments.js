@@ -18,20 +18,39 @@ function showPicker() {
   const current = menu.querySelector('[aria-current="true"]');
   current?.scrollIntoView({ block: "nearest" });
 }
+function visitStudy(port, demo = false) {
+  closePicker(true);
+  const url = new URL(location.href);
+  if (port) url.searchParams.set("api", String(port));
+  if (demo) url.searchParams.set("demo", "1");
+  else url.searchParams.delete("demo");
+  if (url.href !== location.href) location.assign(url);
+}
 function drawPicker() {
-  const runs = state.experiments;
+  // Paired runs each have a live controller. Switch this browser tab's API
+  // endpoint, leaving the running experiments and other tabs untouched.
+  const pair = state.pair;
+  const views = state.study_views;
+  const pinned = !!(views || pair);
+  const runs = views ? state.experiments.filter(r => views[r.id]) :
+    pair ? state.experiments.filter(r => r.id === state.experiment || r.id === pair.other) : state.experiments;
   const locked = state.status !== "idle";
-  const signature = JSON.stringify([state.experiment, locked, runs, managing]);
+  mode.disabled = managing;
+  const signature = JSON.stringify([state.experiment, state.status, views, pair?.status, runs, managing]);
   if (signature === pickerSignature) return;
   pickerSignature = signature;
-  mode.disabled = managing;
   const id = state.experiment;
-  $("modeName").textContent = id ? "模型实验" : "本地演示";
+  $("modeName").textContent = pair ? (pair.arm === "ioa" ? "IoA 组" : "单助手组") :
+    id ? "模型实验" : "本地演示";
   $("modeId").textContent = id || "";
   $("modeId").hidden = !id;
   $("demoChoice").setAttribute("aria-current", String(!id));
-  $("demoChoice").disabled = $("createExperiment").disabled = locked || managing;
-  $("pickerHint").hidden = !locked;
+  $("demoChoice").hidden = !!pair && !views;
+  $("demoChoice").disabled = managing || (!views && locked);
+  $("createExperiment").hidden = pinned;
+  $("createExperiment").disabled = locked || managing;
+  $("pickerHint").hidden = !locked && !pinned;
+  $("pickerHint").textContent = pinned ? "仅切换查看，不影响其他组运行" : "结束运行后可以切换、新建或删除实验";
   $("experimentCount").textContent = runs.length;
   const list = $("experimentList");
   const scroll = list.scrollTop;
@@ -50,6 +69,20 @@ function drawPicker() {
     const stamp = date + " " + pad(created.getHours()) + ":" + pad(created.getMinutes());
     pick.innerHTML = '<span class="pickMark">' + icon("check", 15) + "</span>" +
       '<span class="runLabel">' + esc(run.id) + '<small>创建于 ' + stamp + '</small></span>';
+    if (pinned) {
+      const target = views?.[run.id];
+      const connected = target ? target.arm === "ioa" : (pair.arm === "ioa") === selected;
+      const status = target?.status ?? (selected ? state.status : pair.status);
+      pick.querySelector("small").textContent = (connected ? "IoA 组" : "单助手组") +
+        " · " + ({ idle: "未运行", stopping: "正在结束", running: "运行中", completed: "已完成" }[status] || status);
+      pick.onclick = () => {
+        if (selected) closePicker(true);
+        else visitStudy(target?.port ?? pair.port);
+      };
+      row.append(pick);
+      list.append(row);
+      continue;
+    }
     pick.onclick = () => chooseExperiment({ op: "select", id: run.id });
     const remove = document.createElement("button");
     remove.className = "removeExperiment";
@@ -89,7 +122,8 @@ async function chooseExperiment(action) {
   }
 }
 
-$("demoChoice").onclick = () => chooseExperiment({ op: "mode", mode: "fixture" });
+$("demoChoice").onclick = () => state.study_views
+  ? visitStudy(null, true) : chooseExperiment({ op: "mode", mode: "fixture" });
 $("createExperiment").onclick = () => chooseExperiment({ op: "create" });
 $("cancelDelete").onclick = () => deletion.close();
 $("confirmDelete").onclick = () => {
@@ -107,7 +141,8 @@ picker.addEventListener("keydown", e => {
   if (["ArrowDown", "ArrowUp"].includes(e.key)) {
     e.preventDefault();
     if (menu.hidden) showPicker();
-    const choices = [...menu.querySelectorAll("button:not(:disabled)")];
+    const choices = [...menu.querySelectorAll("button:not(:disabled):not([hidden])")];
+    if (!choices.length) return;
     const i = choices.indexOf(document.activeElement);
     const next = e.key === "ArrowDown" ? i + 1 : (i < 0 ? -1 : i - 1);
     choices.at(next % choices.length)?.focus();

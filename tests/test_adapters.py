@@ -8,11 +8,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 
 from harness import ROOT, generate, parse
-from transport import configured
 from network.models import Profile
+from transport import configured
 
 
 class Stub(BaseHTTPRequestHandler):
+    def action(self, request):
+        return dict(to="venue", text="测试")
+
     def log_message(self, *args):
         pass
 
@@ -25,7 +28,7 @@ class Stub(BaseHTTPRequestHandler):
             return
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.last_request = req
-        msg = dict(role="assistant", content=json.dumps(dict(to="venue", text="测试")))
+        msg = dict(role="assistant", content=json.dumps(self.action(req)))
         if req.get("stream"):
             parts = [
                 dict(index=0, delta=msg, finish_reason=None),

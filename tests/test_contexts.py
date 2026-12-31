@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -124,3 +125,103 @@ class Contexts(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(downstream), 3)
             self.assertEqual(downstream[0], downstream[1])
             self.assertNotEqual(downstream[1], downstream[2])
+
+    async def test_one_ip_six_contexts_share_five_slots(self):
+        entered = asyncio.Queue()
+        gates = [asyncio.Event() for _ in range(6)]
+
+        async def drive(v):
+            self.assertEqual(v["name"], "venue")
+            entered.put_nowait(v)
+            await gates[int(v["event"]["body"])].wait()
+            return dict(to="pa_mei", text="已收到"), {}
+
+        with World(self.path, self.config) as w:
+            with w.db:
+                w.db.execute(
+                    "INSERT INTO tasks(id,owner,request) VALUES('a','mei','查询')"
+                )
+                for n in range(6):
+                    w.send("a", "pa_mei", "venue", str(n), "request")
+            w.paused.add("pa_mei")
+            runner = asyncio.create_task(w.run(drive, limit=6))
+            try:
+                async with asyncio.timeout(4):
+                    first = [await entered.get() for _ in range(5)]
+                    self.assertEqual(
+                        {v["session"]["ip"] for v in first}, {w.ips["pa_mei"]}
+                    )
+                    self.assertEqual(len({v["session"]["contextId"] for v in first}), 5)
+                    self.assertEqual(len(w.active), 5)
+                    self.assertTrue(entered.empty())
+                    gates[2].set()
+                    self.assertEqual((await entered.get())["event"]["body"], "5")
+                    self.assertEqual(len(w.active), 5)
+            finally:
+                for gate in gates:
+                    gate.set()
+                await asyncio.wait_for(runner, 4)
+
+    async def test_pending_delegations_resume_by_context_across_upgrade(self):
+        def heads(dst):
+            return [m for m in w.heads() if m["dst"] == dst]
+
+        async def step(m, dst):
+            with w.db:
+                await w.commit(m, w.view(m), (dict(to=dst, text=m["body"]), {}))
+
+        def send(body, ctx=None):
+            return w.send("a", "pa_mei", "venue", body, "request", context_id=ctx)
+
+        with World(self.path, self.config) as w:
+            with w.db:
+                w.db.execute(
+                    "INSERT INTO tasks(id,owner,request) VALUES('a','mei','查询')"
+                )
+                send("start")
+            (initial,) = heads("venue")
+            ctx = initial["thread"]
+            await step(initial, "pa_mei")
+            # A processed reply grants the caller access to this context.
+            await step(heads("pa_mei")[0], "mei")
+            with w.db:
+                first = send("one", ctx)
+                later = send("follow-up", ctx)
+                second = send("two")
+                w.db.execute("INSERT INTO failures VALUES(?,1,1e12,'error')", (first,))
+                self.assertEqual([m["id"] for m in heads("venue")], [second])
+                w.db.execute("DELETE FROM failures WHERE msg=?", (first,))
+            self.assertEqual([m["id"] for m in heads("venue")], [first, second])
+            await step(heads("venue")[0], "access")
+            # Simulate the previous on-disk schema with a suspended parent.
+            w.db.executescript("""
+                DROP INDEX delegating_lane;
+                ALTER TABLE delegates DROP COLUMN queue_context;
+                CREATE UNIQUE INDEX delegating ON delegates(agent,peer) WHERE closed IS NULL;
+            """)
+
+        with World(self.path) as w:
+            (other,) = heads("venue")
+            self.assertEqual(other["id"], second)
+            await step(other, "access")
+            self.assertFalse(heads("venue"))
+            self.assertEqual(len(heads("access")), 2)
+
+        with World(self.path) as w:
+            one, two = heads("access")
+            for child, parent in [(two, other), (one, initial)]:
+                await step(child, "venue")
+                (reply,) = heads("venue")
+                self.assertEqual(reply["thread"], parent["thread"])
+                self.assertEqual(reply["channel"], w.ips["pa_mei"])
+                self.assertEqual(
+                    w.view(reply)["original_request"]["body"], child["body"]
+                )
+                await step(reply, "pa_mei")
+            self.assertEqual([m["id"] for m in heads("venue")], [later])
+            self.assertEqual(
+                w.db.execute(
+                    "SELECT count(*) FROM delegates WHERE closed IS NULL"
+                ).fetchone()[0],
+                0,
+            )

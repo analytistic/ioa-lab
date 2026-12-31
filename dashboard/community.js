@@ -11,6 +11,7 @@ function showCommunity() {
   board.innerHTML = `<div class="boardHead">
     <div class="boardTabs">
       <button data-section="posts" class="selected">最新帖子</button>
+      ${state.social_map?.official ? `<button data-section="official">官网帖 ${state.social_map.official}</button>` : ""}
       <button data-section="follows">关注关系</button>
       <span class="grow"></span><span class="boardMode">${state.mode==="fixture" ? "演示" : esc(viewID(state))}</span>
     </div>
@@ -76,8 +77,9 @@ function boardPost(item,link=true) {
   const footer=link ? `<button class="boardThread" data-post="${ref}" aria-label="查看帖子 #${ref} 及互动">
       <span>评论 ${item.comments}</span><span>转发 ${item.reposts}</span>
       <span>赞 ${item.likes}</span><span class="grow"></span>详情 ›</button>` : "";
+  const badge=item.kind==="official" ? '<span class="boardOfficial">官网</span>' : "";
   return `<article class="boardPost">${source}
-    <div class="boardBy">${boardAuthor(author)}<span class="grow"></span>
+    <div class="boardBy">${boardAuthor(author)}${badge}<span class="grow"></span>
     <small>#${ref} · ${clockAt(item.created)}</small></div>
     <p dir="auto">${esc(item.body)}</p>${footer}</article>`;
 }

@@ -94,9 +94,10 @@ def chain(db, request):
 def creates_cycle(db, lane, target):
     # Separate tasks can form a wait cycle even if neither repeats an ancestor.
     waits = {
-        (r[0], r[1]): (r[2], r[3])
+        tuple(r[:3]): tuple(r[3:])
         for r in db.execute("""
-        SELECT d.agent,d.peer,i.dst,i.channel FROM delegates d JOIN inbox i ON i.id=d.child
+        SELECT d.agent,d.peer,d.queue_context,i.dst,i.channel,queue_context(i.dst,i.thread)
+        FROM delegates d JOIN inbox i ON i.id=d.child
         WHERE d.closed IS NULL AND d.result IS NULL""")
     }
     seen = {lane}
@@ -179,8 +180,14 @@ def active_request(db, message):
         else:
             raise ValueError("Unexpected remote event")
         request = db.execute(
-            "SELECT * FROM inbox WHERE id=? AND task=? AND dst=? AND channel=? AND kind='request'",
-            (parent, message["task"], message["dst"], message["channel"]),
+            "SELECT * FROM inbox WHERE id=? AND task=? AND dst=? AND channel=? AND thread IS ? AND kind='request'",
+            (
+                parent,
+                message["task"],
+                message["dst"],
+                message["channel"],
+                message["thread"],
+            ),
         ).fetchone()
         if request is None:
             raise ValueError("Missing parent request")

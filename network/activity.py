@@ -10,14 +10,10 @@ class Activity:
         # Synchronous tools can finish entirely between dashboard polls.
         self.last_tool = {}
 
-    def start(self, message, view, backend):
+    def start(self, message, view, backend, *, queued=False):
         actor = message["dst"]
-        slot = 0  # Local work is independent of the inbound capacity.
-        if message["channel"] != "main":
-            used = {r["slot"] for r in self.live.values() if r["actor"] == actor}
-            slot = 1
-            while slot in used:
-                slot += 1
+        # Local = 0, queued external = -1, executing external = 1..capacity.
+        slot = 0 if message["channel"] == "main" else -1
         msg = message["id"]
         self.live[msg] = dict(
             actor=actor,
@@ -25,7 +21,23 @@ class Activity:
             slot=slot,
             peer=(view.get("original_request") or {}).get("src"),
         )
+        if slot == -1 and not queued:
+            self.claim(msg)
         self.phase(msg, "demo" if backend == "fixture" else "preparing")
+
+    def claim(self, msg):
+        row = self.live.get(msg)
+        if row and row["slot"] < 0:
+            used = {r["slot"] for r in self.live.values() if r["actor"] == row["actor"]}
+            slot = 1
+            while slot in used:
+                slot += 1
+            row["slot"] = slot
+
+    def release(self, msg):
+        row = self.live.get(msg)
+        if row and row["slot"] > 0:
+            row["slot"] = -1
 
     def phase(self, msg, phase, tool=None):
         if msg in self.live:

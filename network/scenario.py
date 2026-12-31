@@ -323,6 +323,29 @@ def dashboard_scenario():
     # Fixed across runs. Paired users start with the same task providers, but
     # different other contacts. Lin and Wu already share a display project.
     cfg["preload_organizations"] = False
+    cfg["individual_contacts"] = {
+        "travel_researcher": ["directory_hotel", "rooms", "route_planner"],
+        "route_planner": ["rail_schedule", "flight_schedule", "travel_researcher"],
+        "restaurant_researcher": [
+            "food_orders",
+            "campaign_rules",
+            "business_analyst",
+            "stats_reviewer",
+        ],
+        "business_analyst": [
+            "food_orders",
+            "project_ledger",
+            "restaurant_researcher",
+            "stats_reviewer",
+        ],
+        "stats_reviewer": [
+            "payment_stats",
+            "food_orders",
+            "restaurant_researcher",
+            "business_analyst",
+        ],
+        "project_reviewer": ["project_ledger", "risk_register"],
+    }
     cfg["personal_contacts"] = {
         "pa_lin": ["directory_hotel", "project_ledger", "payment_stats", "pa_wu"],
         "pa_wu": ["directory_hotel", "project_ledger", "risk_register", "pa_lin"],

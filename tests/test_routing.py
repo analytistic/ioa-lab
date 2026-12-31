@@ -149,11 +149,13 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 w.db.execute("SELECT count(*) FROM delegates").fetchone()[0], 2
             )
-            self.assertTrue(
-                creates_cycle(
-                    w.db, ("supply", w.ips["pa_mei"]), ("access", w.ips["pa_chen"])
-                )
-            )
+            lanes = {
+                m["dst"]: w.lane(m)
+                for m in w.db.execute("SELECT * FROM inbox WHERE kind='request'")
+            }
+            self.assertTrue(creates_cycle(w.db, lanes["supply"], lanes["access"]))
+            other = ("access", w.ips["pa_chen"], "different-context")
+            self.assertFalse(creates_cycle(w.db, lanes["supply"], other))
         with World(self.path) as w:
             await w.run(drive, limit=24)
             self.assertEqual(len(observations), 3)

@@ -18,24 +18,32 @@ def references(node, v):
     return {}
 
 
-def lookup(docs, query):
+def lookup(docs, query, *, search_terms=None):
     terms = set(re.findall(r"[a-z0-9]+", query[:200].lower()))
     terms.update(re.findall(r"(?=([\u4e00-\u9fff]{2}))", query[:200]))
     if not terms and query.strip():
         terms.add(query.strip()[:200].lower())
+    phrase = query.strip()[:200].lower()
     hits = []
     for name, text in docs.items():
+        # Search translations are scoped to this document and exact visible line.
+        # They affect ranking only and never become part of a returned passage.
+        aliases = (search_terms or {}).get(name, {})
         for n, paragraph in enumerate(text.splitlines(), 1):
             if not paragraph.strip():
                 continue
             content = (name + " " + paragraph).lower()
+            if paragraph in aliases:
+                content += " " + aliases[paragraph].lower()
             score = sum(len(t) ** 2 for t in terms if t in content)
             if score:
-                hits.append((score, name, n, paragraph[:1000]))
+                # Closely related manuals often share exactly the same words.
+                # Prefer a full phrase match before breaking ties by document.
+                hits.append((phrase in content, score, name, n, paragraph[:1000]))
     return dict(
         results=[
             dict(document=name, line=n, text=line)
-            for _, name, n, line in sorted(hits, reverse=True)[:4]
+            for _, _, name, n, line in sorted(hits, reverse=True)[:4]
         ]
     )
 

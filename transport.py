@@ -103,12 +103,17 @@ def complete(data, *, profile=None):
         + json.dumps(json.dumps(data, ensure_ascii=False), ensure_ascii=False)
         + "\n"
     )
+    pooled = (
+        bool(getattr(profile, "slot", ""))
+        if profile
+        else os.environ.get("IOA_POOL_REQUEST") == "1"
+    )
     try:
         return subprocess.run(
             [
                 "curl",
                 "-q",
-                "-fsS",
+                *(["-sS", "--fail-with-body"] if pooled else ["-fsS"]),
                 "--write-out",
                 "%{stderr}\nIOA_RETRY=%header{retry-after}\nIOA_HTTP=%{http_code}\n",
                 "--max-time",
@@ -130,7 +135,31 @@ def complete(data, *, profile=None):
         # reported by curl counts, never a number in a model or tool message.
         if error.returncode == 22 and (error.stderr or "").endswith("\nIOA_HTTP=429\n"):
             value = error.stderr.rpartition("\nIOA_RETRY=")[2].partition("\n")[0]
-            raise RateLimited(retry_after=retry_seconds(value)) from None
+            delay = retry_seconds(value)
+            if pooled:
+                try:
+                    data = json.loads(error.stdout or "{}")
+                    code = (
+                        data.get("error", {}).get("code")
+                        if isinstance(data, dict)
+                        and isinstance(data.get("error"), dict)
+                        else None
+                    )
+                except (ValueError, RecursionError):
+                    code = None
+                # Never infer exhaustion from model text. Respect the provider's
+                # reset when present, otherwise back off this key for one hour.
+                if (
+                    code
+                    in (
+                        "insufficient_quota",
+                        "quota_exhausted",
+                        "billing_hard_limit_reached",
+                    )
+                    and not delay
+                ):
+                    delay = 3600
+            raise RateLimited(retry_after=delay) from None
         raise
 
 

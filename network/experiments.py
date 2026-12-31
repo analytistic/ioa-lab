@@ -133,6 +133,8 @@ def remove_workspaces(world):
         view = payload.get("context", payload)
         if view["role"] in ("personal", "public"):
             names.add(workspace.volume(str(world.path), view))
+    for (principal,) in world.db.execute("SELECT principal FROM file_workspaces"):
+        names.add(workspace.volume(str(world.path), json.loads(principal)))
     if not names:
         return
     try:

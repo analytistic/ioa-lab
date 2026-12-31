@@ -6,6 +6,8 @@ nav:has(#community:not([hidden])) .grow { display: none; }
 .boardTabs,.boardBy,.boardFilters,.boardNames,.boardRelation,#boardPager { display:flex; align-items:center; gap:7px; }
 .boardHead button { background:var(--rail); padding:0 9px; border:1px solid var(--line); }
 .boardHead button.selected { color:var(--blue); background:color-mix(in srgb,var(--blue) 10%,transparent); }
+.boardTabs { flex-wrap:wrap; }
+.boardOfficial { color:var(--blue); font-size:11px; padding:1px 5px; background:color-mix(in srgb,var(--blue) 10%,transparent); border-radius:4px; }
 .boardMode,.boardBy small,.boardNote,.boardRelation span { color:var(--muted); font-size:11px; }
 .boardFilters { margin-top:10px; }
 .boardFilters :is(select,input) { min-width:0; flex:1; border:1px solid var(--line); background:var(--rail); }

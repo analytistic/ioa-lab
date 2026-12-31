@@ -249,6 +249,7 @@ class AddressBookTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("error", await address_book.execute(w, v, "add_contact", "c"))
 
     async def test_model_can_find_post_check_author_and_send_in_one_turn(self):
+        self.cfg["individual_contacts"] = {"c": ["b"]}
         answers = iter(
             [
                 ("a", "please check"),
@@ -291,6 +292,49 @@ class AddressBookTest(unittest.IsolatedAsyncioTestCase):
                     0
                 ],
                 "c",
+            )
+            incoming = next(m for m in w.heads() if m["dst"] == "c")
+            view = w.view(incoming)
+            self.assertEqual(set(view["contacts"]), {"b"})
+            self.assertEqual(view["original_request"]["src"], "a")
+            self.assertIn("a", view["targets"])
+            self.assertNotIn("other", view["targets"])
+            self.assertIn("add_contact", tools.available(w.agents["c"], view, w, None))
+            await w.commit(incoming, view, ({"to": "a", "text": "10 am."}, {}))
+            self.assertEqual(w.contacts("c"), ["b"])
+
+    async def test_creator_can_save_sender_for_a_later_initiative(self):
+        self.cfg["personal_contacts"] = {"a": ["c"]}
+        self.cfg["individual_contacts"] = {"c": ["b"]}
+        self.cfg["agents"]["c"]["projects"] = {
+            "rail": {"title": "Rail", "goal": "Review updated schedules."}
+        }
+        with World(self.path, self.cfg) as w:
+            w.paused.add("c")
+            await self.opening(w)
+            m = w.heads()[0]
+            await w.commit(m, w.view(m), ({"to": "c", "text": "Any updates?"}, {}))
+            w.paused.remove("c")
+            incoming = next(msg for msg in w.heads() if msg["dst"] == "c")
+            v = w.view(incoming)
+            await address_book.execute(
+                w, v, "add_contact", v["original_request"]["src"]
+            )
+            await w.commit(incoming, v, ({"to": "a", "text": "Coming soon."}, {}))
+        with World(self.path) as w:
+            with w.db:
+                w.release(False)
+            main = next(msg for msg in w.heads() if msg["kind"] == "initiative")
+            v = w.view(main)
+            self.assertEqual(set(v["contacts"]), {"a", "b"})
+            self.assertIn("a", v["targets"])
+            self.assertNotIn("other", v["targets"])
+            self.assertEqual(w.initial_contacts["c"], {"b"})
+            await w.commit(main, v, ({"to": "a", "text": "Updated schedule."}, {}))
+            self.assertIsNotNone(
+                w.db.execute(
+                    "SELECT 1 FROM inbox WHERE src='c' AND dst='a' AND kind='request'"
+                ).fetchone()
             )
 
 

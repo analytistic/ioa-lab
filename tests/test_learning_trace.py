@@ -87,7 +87,7 @@ class LearningTrace(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(question, str(v))
                 self.assertNotIn(correction, str(v))
                 return {"to": "user1", "text": "这只是试算"}, {}
-            self.assertIn("private_note", prompt(v)[0]["content"])
+            self.assertNotIn("private_note", prompt(v)[0]["content"])
             if v["event"]["kind"] == "start":
                 if v["private_goal"] == "正式排期":
                     self.assertEqual(v["private_memory"], [question, correction])

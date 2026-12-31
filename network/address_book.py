@@ -1,4 +1,4 @@
-"""An assistant's saved contacts are distinct from network reachability and social follows."""
+"""Saved contacts are distinct from network reachability and social follows."""
 
 import json
 import time
@@ -14,36 +14,42 @@ TOOLS = {
 
 
 def initial_contacts(world):
-    configured = world.config.get("personal_contacts")
+    personal = world.config.get("personal_contacts")
+    independent = world.config.get("individual_contacts")
     # Earlier snapshots stored only additions to the full set of organizations.
     preload = world.config.get("preload_organizations", True)
     if type(preload) is not bool:
         raise ValueError("preload_organizations must be boolean")
-    if not preload and configured is None:
+    if not preload and personal is None:
         raise ValueError("preload_organizations=false requires personal_contacts")
-    if configured is None:
-        return {}
-    if not isinstance(configured, dict) or not configured.keys() <= set(
-        world.pa.values()
-    ):
-        raise ValueError("personal_contacts must map assistant IDs to known peers")
     initial = {}
-    for actor in world.pa.values():
-        reachable = world.directory.contacts(actor)
-        known = configured.get(actor, [])
-        if not isinstance(known, list) or any(peer not in reachable for peer in known):
-            raise ValueError("Unknown or unreachable initial contact")
-        initial[actor] = frozenset(
-            peer
-            for peer in reachable
-            if peer in known
-            or (
-                preload
-                and world.agents[peer]["kind"] == "public"
-                and world.agents[peer].get("service_mode", "organization")
-                == "organization"
-            )
-        )
+    individuals = {
+        name
+        for name, node in world.agents.items()
+        if node.get("service_mode") == "individual"
+    }
+    for field, books, actors, include_orgs in (
+        ("personal_contacts", personal, set(world.pa.values()), preload),
+        ("individual_contacts", independent, individuals, False),
+    ):
+        # Preserve full directory access for roles without a configured book.
+        if books is None:
+            continue
+        if not isinstance(books, dict) or not books.keys() <= actors:
+            raise ValueError(f"{field} must map matching agent IDs to known peers")
+        for actor in actors:
+            reachable = world.directory.contacts(actor)
+            known = books.get(actor, [])
+            if not isinstance(known, list) or any(p not in reachable for p in known):
+                raise ValueError("Unknown or unreachable initial contact")
+            peers = set(known)
+            if include_orgs:
+                peers.update(
+                    p
+                    for p in reachable
+                    if world.agents[p]["kind"] == "public" and p not in individuals
+                )
+            initial[actor] = frozenset(peers)
     return initial
 
 

@@ -84,6 +84,39 @@ class SocialTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("error", await self.use("creator", "browse_posts", "bad"))
         self.assertEqual(social.stats(self.w.db)["posts"], 0)
 
+    async def test_official_intro_is_searchable_and_not_an_agent_action(self):
+        self.cfg["official_posts"] = {
+            "agency": "基金监管资料处 · @agency. Private fund governance.",
+            "creator": "基金监管观察者 · @creator. Independent analyst.",
+        }
+        with World(self.path, self.cfg, backend="model") as w:
+            self.assertEqual(social.map_activity(w.db)["recent"], [])
+            self.assertEqual(social.stats(w.db)["official"], 2)
+            self.assertEqual(social.stats(w.db)["posts"], 0)
+            self.assertEqual(social.stats(w.db)["reads"], 0)
+            posts = social.inspect(w.db, {"section": "official", "q": "基金监管"})
+            self.assertEqual(
+                {p["author"] for p in posts["items"]}, {"agency", "creator"}
+            )
+            self.assertEqual(social.stats(w.db)["reads"], 0)
+            w.add({"id": "study", "user": "user_a", "request": "help"})
+            with w.db:
+                msg = w.send("study", "user_a", "alice", "help", "dialogue")
+            view = {"name": "alice", "event": {"id": msg}}
+            hit = await social.execute(w, view, "search_posts", "fund")
+            self.assertEqual([p["author"] for p in hit["items"]], ["agency"])
+            directory = await social.execute(w, view, "browse_posts", "official")
+            self.assertEqual(len(directory["items"]), 2)
+            self.assertEqual(social.stats(w.db)["reads"], 3)
+        with World(self.path) as resumed:
+            self.assertEqual(social.stats(resumed.db)["official"], 2)
+            self.assertEqual(social.stats(resumed.db)["posts"], 0)
+
+    def test_official_entries_must_only_cover_public_agents(self):
+        self.cfg["official_posts"] = {"alice": "Personal"}
+        with self.assertRaisesRegex(ValueError, "official post"):
+            World(self.path, self.cfg, backend="model")
+
     async def test_follow_search_repost_discussion_and_exposures(self):
         use = self.use
         post = await use("creator", "publish_post", "Check the rail archive.")
@@ -362,14 +395,71 @@ class CreatorDecisionTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("publish_post", prompts[0])
         self.assertNotIn("repeat readers", prompts[0])
 
-    async def test_no_post_instruction_after_tool_budget(self):
+    async def test_lookup_does_not_block_later_post(self):
         prompts, posts = await self.run_project(
             [("search_posts", term) for term in ("rail", "fare", "train")]
+            + [("publish_post", "A timetable example."), ("done", "private report")]
+        )
+        self.assertIn("decision 4 of at most 20", prompts[3])
+        self.assertIn("choose to=publish_post", prompts[3])
+        self.assertEqual(posts, [("route_planner", "A timetable example.")])
+
+    async def test_last_decision_closes_the_activity(self):
+        prompts, posts = await self.run_project(
+            [("search_posts", f"route {i}") for i in range(19)]
             + [("done", "private report")]
         )
-        self.assertEqual(len(prompts), 4)
+        self.assertEqual(len(prompts), 20)
+        self.assertIn("publish_post", prompts[-2])
+        self.assertIn("decision 20 of at most 20", prompts[-1])
         self.assertNotIn("publish_post", prompts[-1])
         self.assertEqual(posts, [])
+
+    async def test_peer_reply_and_reopen_do_not_reset_decisions(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cfg = {
+            "harness": "pi",
+            "social": True,
+            "agents": {
+                "route_planner": dashboard_scenario()["agents"]["route_planner"],
+                "peer": {"kind": "public", "identity": "Rail desk"},
+            },
+        }
+        prompts = []
+
+        def generate(adapter, model, messages, *, capture):
+            body = json.loads(messages[1]["content"])
+            view = body.get("context", body)
+            if view["name"] == "peer":
+                target = "route_planner"
+            else:
+                prompts.append(messages[0]["content"])
+                k = len(prompts)
+                target = {18: "peer", 19: "wait", 20: "done"}.get(k, "search_posts")
+            capture.update(
+                output=json.dumps({"to": target, "text": f"rail {len(prompts)}"}),
+                usage={},
+            )
+            return parse(capture["output"]), {}
+
+        with (
+            patch.dict(os.environ, IOA_MODEL="stub", IOA_DOCKER="0"),
+            patch("shutil.which", return_value="node"),
+            patch("pathlib.Path.exists", return_value=True),
+            patch("harness.generate", side_effect=generate),
+        ):
+            path = folder / "creator.db"
+            with World(path, cfg, backend="model") as w:
+                await w.run(for_world(w), limit=1)
+            with World(path) as w:
+                await w.run(for_world(w), limit=3)
+                self.assertEqual(
+                    w.db.execute("SELECT finished FROM tasks").fetchone()[0], 1
+                )
+                self.assertEqual(len(prompts), 20)
+                self.assertIn("decision 19 of at most 20", prompts[-2])
+                self.assertIn("decision 20 of at most 20", prompts[-1])
+                self.assertNotIn("publish_post", prompts[-1])
 
     def test_all_creators_have_readers_and_no_conflict(self):
         from network.drivers import prompt

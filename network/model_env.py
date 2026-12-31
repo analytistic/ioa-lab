@@ -13,6 +13,7 @@ from dotenv.parser import parse_stream
 from transport import valid_key, validate_endpoint
 
 from .experiments import ExperimentError
+from . import key_pool
 
 # Numeric slots keep arbitrary provider/model IDs distinct, including case and punctuation.
 _FIELDS = {
@@ -24,6 +25,7 @@ _FIELDS = {
     "REASONING_EFFORT": "reasoning_effort",
     "THINKING_BUDGET": "thinking_budget",
     "REVISION": "revision",
+    "KEY_POOL": "pool",
 }
 _DEFAULTS = ("IOA_MODEL", "IOA_BASE_URL", "IOA_API_KEY")
 _PREFIX = "IOA_PROFILE_"
@@ -53,6 +55,12 @@ def _decode(text):
             if not re.fullmatch(r"[1-9][0-9]{0,9}", value):
                 raise ExperimentError(_INVALID)
             value = int(value)
+        if field == "pool":
+            try:
+                value = json.loads(value)
+                key_pool.validate(value)
+            except (ValueError, TypeError, RecursionError):
+                raise ExperimentError(_INVALID) from None
         if field == "enabled":
             if value.lower() not in ("1", "0", "true", "false"):
                 raise ExperimentError(_INVALID)
@@ -77,6 +85,8 @@ def _encode(rest, saved):
             value = item.get(field)
             if value is None:
                 continue
+            if field == "pool":
+                value = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
             if isinstance(value, bool):
                 value = int(value)
             value = str(value).replace("\\", "\\\\").replace("'", "\\'")

@@ -69,3 +69,25 @@
   header { gap:2px; }
   #profilesButton, #theme, #panel { padding:0 3px; }
 }
+
+#profilePool {font-size:12px;color:var(--text);border:1px solid var(--input-border);border-radius:6px}
+#profilePool summary {padding:9px 10px;cursor:pointer;}
+#poolBadge {float:right;color:var(--public-tone);font-variant-numeric:tabular-nums}
+.poolInner {padding:0 10px 10px}
+.poolInner p {margin:0;color:var(--muted);font-size:11px;line-height:1.6}
+.poolRow {display:grid;grid-template-columns:30px minmax(0,1fr) 68px 73px 22px;align-items:center;gap:5px;min-height:36px;text-align:center;}
+#poolRows input[type=checkbox] {width:14px;height:14px;margin:auto;accent-color:var(--public-tone)}
+.poolHead {font-size:11px;color:var(--muted);min-height:27px;margin-top:5px;}
+.poolRow > :nth-child(2) {text-align:left;padding-left:5px}
+#profileForm .poolRow input:not([type=checkbox]) {margin:0;height:28px;min-width:0;padding:0 6px}
+.poolRow output {font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.poolRow output.cooling {color:var(--public-tone)}
+#profilePool .poolRow button {font-size:17px;padding:0;justify-content:center}
+#poolRows {max-height:220px;overflow-y:auto}
+.poolBottom {display:flex;align-items:center;justify-content:space-between;margin:4px 0}
+.poolBottom small {color:var(--muted);font-size:11px}
+#addPoolKey {color:var(--public-tone);padding:0}
+@media (max-width:430px) {
+ .poolRow {grid-template-columns:26px minmax(0,1fr) 56px 59px 16px;gap:3px}
+ .poolHead {font-size:10px}
+}

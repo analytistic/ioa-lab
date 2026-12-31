@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import uuid
+from pathlib import Path
 
 IMAGE = "ioa-workspace:local"
+INPUT_ROOT = Path(__file__).resolve().parents[1] / "runs/sources/analysis-inputs"
 CODE = ("python", "shell")
 WEB = ("web_search", "web_read")
 TOOLS = CODE + WEB
@@ -28,6 +31,14 @@ def context_key(namespace, view):
         raise ValueError("No agent workspace")
     if owner_channel(view):
         scope = "own"
+    elif (
+        shared_files(view)
+        and "original_request" not in view
+        and view["session"].get("contextId") == view["name"] + "/main"
+    ):
+        # A self-initiated project has no remote IP, including after a peer reply.
+        # Keep its web cache separate from incoming conversations.
+        scope = "main"
     else:
         session = view["session"]
         scope = session["ip"]
@@ -63,6 +74,27 @@ def volume(namespace, view):
 
 def container_label(namespace):
     return "ioa.experiment=" + hashlib.sha256(str(namespace).encode()).hexdigest()[:24]
+
+
+def input_mounts(view):
+    """Only a local owner's task can supply immutable, content-addressed inputs."""
+    files = view.get("work_order", {}).get("inputs")
+    if not files or not owner_channel(view):
+        return []
+    flags = []
+    for name in ("trial.csv", "reading.md"):
+        key = files[name]
+        if not re.fullmatch(r"[a-f0-9]{64}", key):
+            raise ValueError("Invalid input ID")
+        path = INPUT_ROOT / key
+        if (
+            path.is_symlink()
+            or not path.is_file()
+            or hashlib.sha256(path.read_bytes()).hexdigest() != key
+        ):
+            raise ValueError("Invalid study input")
+        flags.extend(["--mount", f"type=bind,src={path},dst=/input/{name},readonly"])
+    return flags
 
 
 def live_containers(namespace):
@@ -111,6 +143,7 @@ def run(namespace, view, tool, source):
     if online:
         cmd.extend(["--entrypoint", "python", IMAGE, "-I", "-B", "/opt/web.py"])
     else:
+        cmd.extend(input_mounts(view))
         cmd.extend(["--mount", f"type=volume,src={vol},dst=/workspace", IMAGE])
     try:
         p = subprocess.run(

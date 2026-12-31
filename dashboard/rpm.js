@@ -23,6 +23,7 @@ function showRateLimit(value) {
 }
 
 function drawRate() {
+  if ($("profilesDialog").open && typeof updatePool === "function") updatePool();
   if (rateView !== state.experiment) {
     clearTimeout(rateTimer);
     rateEdit = rateDrag = null;

@@ -33,6 +33,23 @@ class Research(unittest.TestCase):
             self.assertIn("error", ask(100))
             self.assertEqual(ask(100)["text"], "retry")
 
+    def test_complete_phrase_beats_bag_of_words(self):
+        docs = {"A": "Weekly gross sales check | Review cancellations."}
+        docs.update({str(i+100): "Weekly check of gross sales" for i in range(8)})
+        docs.update({"Z": "Weekly check of sales | Split by gross amount."})
+        results = research.lookup(docs, "WEEKLY GROSS SALES CHECK")["results"]
+        self.assertEqual(results[0]["document"], "A")
+        self.assertEqual(len(results), 4)
+
+    def test_search_terms_match_only_a_visible_line_without_echoing_metadata(self):
+        docs = {"手册": "日终对账。每天归集付款记录。"}
+        index = {"手册": {docs["手册"]: "Daily close", "次日规则": "Deferred release"}}
+        hits = research.lookup(docs, "Daily close", search_terms=index)["results"]
+        self.assertEqual(hits, [{"document": "手册", "line": 1, "text": docs["手册"]}])
+        self.assertEqual(research.lookup(docs, "Deferred release", search_terms=index)["results"], [])
+        other = {"其他手册": docs["手册"]}
+        self.assertEqual(research.lookup(other, "Daily close", search_terms=index)["results"], [])
+
     def test_references(self):
         node = dict(knowledge={"手册": "开门时间 9 点\n闭馆时间 17 点"})
         v = public("10.0.0.2")

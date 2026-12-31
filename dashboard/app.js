@@ -77,7 +77,7 @@ $("close").onclick = () => document.querySelector("dialog").close();
 $("help").innerHTML = icon("help", 19);
 $("help").onclick = () =>
   modal(
-    "<h3>控制网络</h3><p>本地演示使用固定动作，进度只在内存中保留，后端重启后清空。点击顶部下拉菜单可新建模型实验，或按 ID 选择已有记录。新建后点击开始才会调用模型，已有实验会从上次进度继续。</p><p>429 图表上方的蓝色「实测 RPM」显示近 60 秒发起的模型请求数，包含重试和未返回的请求。右侧旋钮调节所有节点共用的 RPM 上限。调低上限后，可能需等过去 60 秒内的请求数降下来。图中每个红点对应模型接口的一次 HTTP 429 限流，蓝虚线记录调速。悬停、点按或使用方向键可查看详情。关闭网页不会结束实验。</p><p>纯蓝色「推理中」表示正在调用模型，蓝色斜纹「等 RPM」表示等待全局放行，绿色「工具」表示正在执行工具。每格代表一路并发，灰色表示空闲。个人助手和独立智能体最左边单独的一格用于主人任务或自主研究，其余格子用于外部请求。点击节点可查看各路状态和持续时间。</p><p>点击用户查看任务，点击其他节点查看消息和调整容量。暂停后仍可收信，已接手的工作会做完。公共智能体的每格代表一个可服务的 IP，减容不会中断已有请求。</p><p>事件页可回看任务轨迹。报告页统计运行情况。在顶栏「模型配置」管理可用模型、接口和推理设置，点击节点模型可单独切换。修改从下次放行生效，已发出的请求不受影响。</p><p>点击图中的「社区」打开帖子。粉色虚线上的光点朝社区移动表示智能体发起操作，反向移动表示社区返回了内容。悬停社区可查看所有能访问它的智能体，较亮的线表示近期互动。在「社区」里可查看帖子、关注关系以及哪些智能体通过工具拿到了某篇帖子。你查看的内容不会计入智能体的记录。</p><p>每位用户只执行一遍清单。全部用户完成后，独立智能体做完手头的研究，实验自动结束。点击青绿色节点可看当前课题和最近报告。暂停用户不会停止独立研究。淡线表示助手通讯录中的联系人，展开个人助手详情中的通讯录可查看初始与新增联系人。亮线表示最近 150 条消息里发生过的智能体通信。消息流只显示节点间的通信。</p>",
+    "<h3>控制网络</h3><p>本地演示使用固定动作，进度只在内存中保留，后端重启后清空。点击顶部下拉菜单可新建模型实验，或按 ID 选择已有记录。新建后点击开始才会调用模型，已有实验会从上次进度继续。</p><p>429 图表上方的蓝色「实测 RPM」显示近 60 秒发起的模型请求数，包含重试和未返回的请求。右侧旋钮调节所有节点共用的 RPM 上限。调低上限后，可能需等过去 60 秒内的请求数降下来。图中每个红点对应模型接口的一次 HTTP 429 限流，蓝虚线记录调速。悬停、点按或使用方向键可查看详情。关闭网页不会结束实验。</p><p>纯蓝色「推理中」表示正在调用模型，蓝色斜纹「排队中」表示模型请求正在等待，点顶栏「资源」可查看排队原因、等待时间和各进程负载，也能在实验中调整 Worker 数量与并发上限，绿色「工具」表示正在执行工具。移动光点表示发送消息，黄点表示收件箱有待处理消息，可能包括等待重试的消息。红圈和感叹号表示有未解决的失败记录。每格代表一路并发，灰色表示空位。节点旁的蓝色数字是尚未占位的外部排队数。个人助手和独立智能体最左边单独的一格用于主人任务或自主研究，其余格子用于外部请求。点击节点可查看各路状态和持续时间。</p><p>点击用户查看任务，点击其他节点查看消息和调整容量。暂停后仍可收信，已接手的工作会做完。公共智能体的每格代表一个可服务的 IP，减容不会中断已有请求。</p><p>事件页可回看任务轨迹。报告页统计运行情况。在顶栏「模型配置」管理可用模型、接口和推理设置，点击节点模型可单独切换。修改从下次放行生效，已发出的请求不受影响。</p><p>点击图中的「社区」打开帖子。粉色虚线上的光点朝社区移动表示智能体发起操作，反向移动表示社区返回了内容。悬停社区可查看所有能访问它的智能体，较亮的线表示近期互动。在「社区」里可查看帖子、关注关系以及哪些智能体通过工具拿到了某篇帖子。你查看的内容不会计入智能体的记录。</p><p>每位用户只执行一遍清单。全部用户完成后，独立智能体做完手头的研究，实验自动结束。点击青绿色节点可看当前课题和最近报告。暂停用户不会停止独立研究。淡线表示助手通讯录中的联系人，展开个人助手详情中的通讯录可查看初始与新增联系人。亮线表示最近 150 条消息里发生过的智能体通信。消息流只显示节点间的通信。</p>",
   );
 $("start").innerHTML = icon("play", 14) + "开始实验";
 $("stop").innerHTML = icon("stop", 14) + "结束";
@@ -106,38 +106,73 @@ function messageLabel(id) {
   return node ? `<span class="${roleClass(node)}">${esc(node.label)}</span>` : esc(id);
 }
 function build() {
+  clearTimeout(hoverTimer);
+  illuminate(null);
   const services = state.nodes.filter(n => n.role === "public");
   const individual = services.some(n => n.service_mode === "individual");
   $("individualKey").hidden = !individual;
   $("individualKey").textContent = services.some(n => n.initiative) ? "公共 · 独立" : "公共 · 人格型";
   $("orgKey").hidden = !services.some(n => n.service_mode === "organization");
   $("orgKey").textContent = individual ? "公共 · 机构" : "公共智能体";
+  $("summary").innerHTML = services.map(n =>
+    `<button id="entry-${n.id}" class="entry ${roleClass(n)}" data-node="${n.id}"><i class="key"></i>${esc(n.label)}<span class="grow"></span><small></small><em></em></button>`
+  ).join("");
+  $("people").innerHTML = state.nodes.filter(n => n.agenda).map(n =>
+    `<button id="entry-${n.id}" class="entry user" data-node="${n.id}"><i class="key"></i>${esc(n.label)}<span class="track"><i></i></span><em></em></button>`
+  ).join("");
+  const label = n => {
+    if (!state.pair || n.role !== "public") return n.label;
+    return n.label.replace("东区", "·东").replace("西区", "·西")
+      .replace("登记处", "登").replace("方法室", "研").replace("观察者", "评");
+  };
   $("nodes").innerHTML = state.nodes
     .map(
       (n) =>
-        `<button class="node ${roleClass(n)}" id="n-${n.id}" data-node="${n.id}"><span class="caption"><span class="nodeName">${esc(n.label)}</span><span class="slots"></span></span></button>`,
+        `<button class="node ${roleClass(n)}" id="n-${n.id}" data-node="${n.id}" aria-label="${esc(n.label)}" title="${esc(n.label)}"><span class="waiting" hidden></span><span class="caption"><span class="nodeName">${esc(label(n))}</span><span class="slots"></span></span></button>`,
     )
     .join("");
   draw();
 }
-// A user and their assistant occupy one row. Public agents share the central grid.
+// Keep each owner next to their assistant. Choose the number of paired columns
+// from the available area, independently of zoom, so no one jumps between rows.
+function pairLayout(count, width, height) {
+  const columns = Math.min(count, Math.max(1, Math.round(Math.sqrt(count * width / (2.1 * height)))));
+  const rows = Math.ceil(count / columns);
+  const pitch = width / columns, step = height / rows;
+  const gap = Math.min(27, pitch * .38, step * .92);
+  return { columns, step, pitch, gap, size: Math.min(10, gap * .49, step * .37) };
+}
 function drawLarge(users, helpers, services, w, h) {
   const leftCount = Math.ceil(users.length / 2);
   const phone = w < 610;
-  const top = w <= 650 ? 32 : 23;
-  const span = h - top - 49;
+  const top = users.length >= 70 ? 45 : w <= 650 ? 32 : 23;
+  const span = Math.max(32, h - top - 49);
   const step = span / leftCount;
   const center = top + span / 2;
-  const side = phone ? Math.min(0.21 * w, 89) : Math.min(0.215 * w, 217);
+  const grid = users.length >= 70 && step < 23;
+  const side = grid ? w * .226 : phone ? Math.min(0.21 * w, 89) : Math.min(0.215 * w, 217);
+  const margin = Math.min(side * .09, 16);
+  const pairs = grid && pairLayout(leftCount, side - 2 * margin, span);
   const outer = phone ? 19 : Math.min(side * 0.48, 78);
   const gridWidth = w - 2 * side;
-  const cols = Math.ceil(Math.sqrt(services.length));
+  // Sixty services fit in six or eight columns with a central row break.
+  const cols = grid && services.length === 60 && gridWidth < 600 ? 6 :
+    Math.max(1, Math.ceil(Math.sqrt(services.length)));
   const rows = Math.ceil(services.length / cols);
   const dx = gridWidth / cols;
   const middle = state.social != null && rows % 2 === 0;
   const gap = middle ? Math.min(46, span * 0.09) : 0;
   const dy = Math.min((span - gap) / (rows + 0.6), dx * 1.65, 150);
   const scale = Math.min(1.15, step / 49, dx / 85) * Math.sqrt(zoom);
+  canvas.classList.toggle("pair-grid", grid);
+  canvas.classList.toggle("pair-names", grid && pairs.pitch * zoom >= 62 && pairs.step * zoom >= 39);
+  canvas.classList.toggle("public-dots", grid && (dx * zoom < 74 || dy * zoom < 40));
+  canvas.classList.toggle("dense", !grid && step * zoom < 21);
+  if (grid) {
+    canvas.style.setProperty("--service-name-scale", Math.min(1, (dx * zoom - 6) / 80));
+    canvas.style.setProperty("--pair-gap", pairs.gap * zoom + "px");
+    canvas.style.setProperty("--hit", Math.min(pairs.gap * zoom * .96, pairs.step * zoom * .9, 22) + "px");
+  }
   canvas.classList.toggle("tight", step * zoom < 42 || phone);
   canvas.classList.toggle("mini", dx * zoom < 63 || dy * zoom < 57);
   canvas.style.setProperty("--slot-width", Math.max(27, Math.min(dx * zoom - 10, 53)) + "px");
@@ -147,11 +182,26 @@ function drawLarge(users, helpers, services, w, h) {
     const py = center + pan[1] + (y - center) * zoom;
     coords[n.id] = { x: px, y: py };
     node.toggleAttribute("data-west", x < w / 2);
-    node.style.cssText = `left:${px}px;top:${py}px;--d:${Math.max(9, size * scale)}px`;
+    node.toggleAttribute("data-tip-below", grid && py < 79);
+    const d = grid && n.role !== "public"
+      ? Math.max(2, Math.min(15, pairs.size * (n.role === "user" ? .91 : 1.12) * Math.sqrt(zoom))) :
+      users.length < 70 ? Math.max(9, size * scale) :
+      n.role === "public" ? Math.max(10, Math.min(21, dx / 4, dy / 3) * Math.sqrt(zoom)) : Math.max(6, size * scale);
+    node.style.cssText = `left:${px}px;top:${py}px;--d:${d}px`;
   }
   const assistants = new Map(helpers.map(n => [n.owner, n]));
   users.forEach((user, i) => {
     const west = i < leftCount;
+    if (grid) {
+      const index = i % leftCount;
+      const col = index % pairs.columns;
+      const x = margin + (col + .5) * pairs.pitch;
+      const y = top + (Math.floor(index / pairs.columns) + .5) * pairs.step;
+      const mirror = offset => west ? offset : w - offset;
+      place(user, mirror(x - pairs.gap / 2), y, 12);
+      place(assistants.get(user.id), mirror(x + pairs.gap / 2), y, 16);
+      return;
+    }
     const y = top + (i % leftCount + 0.5) * step - 6;
     const inset = side - (phone ? 17 : Math.min(37, side * 0.23));
     place(user, west ? outer : w - outer, y, 12);
@@ -182,6 +232,7 @@ function draw() {
     helpers = state.nodes.filter((n) => n.role === "personal"),
     publics = state.nodes.filter((n) => n.role === "public");
   canvas.classList.toggle("large", users.length > 6);
+  if (users.length <= 6) canvas.classList.remove("dense", "tight", "mini", "pair-grid", "pair-names", "public-dots");
   if (users.length > 6) {
     drawLarge(users, helpers, publics, w, h);
     return resetEdges();
@@ -277,20 +328,38 @@ function draw() {
   resetEdges();
 }
 function resetEdges() {
-  $("space").innerHTML = '<g id="edges" fill="none"></g><g id="communityLinks" fill="none"></g><g id="flights"></g>';
+  $("flights").replaceChildren();
   drawLinks();
   drawCommunityLinks();
+}
+// Retain each path across polls so hover and opacity transitions survive new messages.
+function syncPaths(group, keyAttr, paths) {
+  const existing = new Map(Array.from(group.children, line => [line.getAttribute(keyAttr), line]));
+  for (const [key, {d, style}] of paths) {
+    let line = existing.get(key);
+    if (!line) {
+      line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      line.setAttribute(keyAttr, key);
+    }
+    const lit = highlighted && key.split(" ").includes(highlighted);
+    const classes = lit ? (style + " lit").trim() : style;
+    if (line.getAttribute("d") !== d) line.setAttribute("d", d);
+    if (line.getAttribute("class") !== classes) line.setAttribute("class", classes);
+    if (!line.parentNode) group.append(line);
+    existing.delete(key);
+  }
+  for (const line of existing.values()) line.remove();
 }
 function drawLinks() {
   const edges = new Map();
   function connect(a, b, style) {
     if (!coords[a] || !coords[b]) return;
-    const key = [a, b].sort().join(" ");
-    edges.set(key, `<path data-pair="${key}" d="${route(a, b)}" class="${style}"/>`);
+    const pair = [a, b].sort();
+    edges.set(pair.join(" "), {d:route(...pair), style});
   }
   for (const node of state.nodes) {
-    if (node.role !== "personal") continue;
-    connect(node.owner, node.id, "pair-link");
+    if (node.role === "personal") connect(node.owner, node.id, "pair-link");
+    else if (node.service_mode !== "individual" || !node.initial_contacts) continue;
     for (const id of node.contacts) {
       if (by[id]?.role === "public" || node.initial_contacts)
         connect(node.id, id, "service-link possible");
@@ -300,9 +369,7 @@ function drawLinks() {
     if (event.kind === "request" || event.kind === "reply")
       connect(event.src, event.dst, "service-link used");
   }
-  $("edges").innerHTML = [...edges.values()].join("");
-  const focus = $("nodes").querySelector("button:hover,button:focus-visible");
-  if (focus) illuminate(focus.dataset.node);
+  syncPaths($("edges"), "data-pair", edges);
 }
 function route(a, b) {
   const p = coords[a],
@@ -320,26 +387,27 @@ function animate(e) {
   g.querySelector("animateMotion").beginElement();
   setTimeout(() => g.remove(), 1080);
 }
+let highlighted = null, hoverTimer;
 function illuminate(id) {
+  if (highlighted === id) return;
+  highlighted = id;
+  $("edges").classList.toggle("focused", !!id);
   for (const line of $("communityLinks").children)
     line.classList.toggle("lit", line.dataset.actor === id);
-  for (let line of $("space").querySelectorAll("[data-pair]")) {
-    line.style.opacity = id
-      ? line.dataset.pair.split(" ").includes(id)
-        ? ".88"
-        : line.classList.contains("pair-link")
-          ? ".38"
-          : canvas.classList.contains("large") ? ".025" : ".18"
-      : "";
-  }
+  for (const line of $("edges").children)
+    line.classList.toggle("lit", !!id && line.dataset.pair.split(" ").includes(id));
 }
-$("nodes").onpointerover = (e) =>
-  illuminate(e.target.closest("button")?.dataset.node);
-$("nodes").onpointerout = (e) => {
-  if (!e.relatedTarget?.closest?.("button")) illuminate(null);
-};
-$("nodes").onfocusin = e => illuminate(e.target.dataset.node);
-$("nodes").onfocusout = () => illuminate(null);
+function updateHighlight(e) {
+  // Cross a label, slot or small gap without flashing the entire network.
+  if (e.target.closest(".node") === e.relatedTarget?.closest?.(".node")) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => {
+    const node = $("nodes").querySelector(".node:hover") || $("nodes").querySelector(".node:focus-visible");
+    illuminate(node?.dataset.node || null);
+  }, e.type.startsWith("focus") ? 0 : 70);
+}
+$("nodes").onpointerover = $("nodes").onpointerout = updateHighlight;
+$("nodes").onfocusin = $("nodes").onfocusout = updateHighlight;
 new ResizeObserver(draw).observe(canvas);
 canvas.onpointerdown = (e) => {
   if (e.target.closest("button")) return;
@@ -353,6 +421,13 @@ canvas.onpointermove = (e) => {
   }
 };
 canvas.onlostpointercapture = () => (drag = null);
+function zoomAt(factor, x, y) {
+  const max = canvas.classList.contains("pair-grid") ? 8 : 2;
+  const next = Math.max(.75, Math.min(max, zoom * factor));
+  const ratio = next / zoom;
+  pan = [x - (x - pan[0]) * ratio, y - (y - pan[1]) * ratio];
+  zoom = next;
+}
 for (let [id, k] of [
   ["plus", 1.14],
   ["minus", 1 / 1.14],
@@ -364,11 +439,12 @@ for (let [id, k] of [
     if (!k) {
       zoom = 1;
       pan = [0, 0];
-    } else zoom = Math.max(0.75, Math.min(2, zoom * k));
+    } else zoomAt(k, 0, 0);
     draw();
   };
 }
 function openView(t, node = "", options = {}) {
+  window.dispatchEvent(new Event("ioa:panelview"));
   tab = t;
   filter = node;
   follow = true;
@@ -408,7 +484,11 @@ canvas.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
-    zoom = Math.min(2, Math.max(0.75, zoom * Math.exp(-e.deltaY * 0.001)));
+    const r = canvas.getBoundingClientRect();
+    const grid = canvas.classList.contains("pair-grid");
+    zoomAt(Math.exp(-e.deltaY * .001),
+      grid ? e.clientX - r.left - r.width / 2 : 0,
+      grid ? e.clientY - r.top - (r.height / 2 - 2) : 0);
     draw();
   },
   { passive: false },
@@ -444,6 +524,9 @@ function details() {
   let n = tab === "tasks" ? by[selected] : by[filter];
 
   const d = $("detail");
+  const shown = tab === "feed" ? (follow ? events : frozen).filter(
+    e => !filter || e.src === filter || e.dst === filter,
+  ) : [];
 
   let sig = [
     tab,
@@ -460,15 +543,13 @@ function details() {
     n?.current,
     state.status, JSON.stringify(n?.retries), n?.awaiting_owner, n?.remote_active,
     n?.initiative?.current, n?.initiative?.done,
-    tab === "feed" && follow ? cursor : 0,
+    shown[0]?.id, shown.length,
     follow,
   ].join("|");
   if (last === sig) {
     // Keep the controls, scroll position and text selection intact as time passes.
-    d.querySelectorAll(".activityRow:not(.recentTool)").forEach((row, i) => {
-      const a = n.activity[i];
-      row.querySelector("time").textContent = a.seconds + "s";
-      row.title = activityTitle(n, a);
+    d.querySelectorAll(".activityRow[data-msg]").forEach((row, i) => {
+      setText(row.querySelector("time"), n.activity[i].seconds + "s");
     });
     return;
   }
@@ -487,7 +568,7 @@ function details() {
       .join("") +
     "</select>";
   if (n) {
-    html += `<div class="tools"><button id="toggle">${icon(n.paused ? "play" : "pause", 13)}${n.paused ? "恢复" : "暂停"}</button>${n.paused ? "已暂停" : n.active ? "处理中 " + n.active : agendaDone(n) ? "清单已结束" : state.status === "idle" ? "未运行" : n.failed ? "待重试" : "空闲"} · 排队 ${n.queue}</div>`;
+    html += `<div class="tools"><button id="toggle">${icon(n.paused ? "play" : "pause", 13)}${n.paused ? "恢复" : "暂停"}</button>${activitySummary(n)}</div>`;
     html += activityDetails(n);
     if (state.mode==="model") html += `<div class="line">节点模型<button class="subButton" id="nodeModel" title="切换此节点的模型">${esc(state.models?.[n.id] || "默认")} ▾</button></div>`;
     html += '<button class="subButton" id="actorEvents">节点事件</button>';
@@ -537,9 +618,6 @@ function details() {
         .join("") +
       '<button id="conversation">查看消息</button>';
   } else {
-    let shown = (follow ? events : frozen).filter(
-      (e) => !filter || [e.src, e.dst].includes(filter),
-    );
     html +=
       `<div class="tools">最新消息<span class="spacer"></span><button id="follow">${follow ? "暂停刷新" : "继续刷新"}</button></div>` +
       (shown.length
@@ -591,12 +669,26 @@ function details() {
       render();
     };
 }
+function setText(el, value) {
+  if (el.textContent !== String(value)) el.textContent = value;
+}
 function render() {
   let ns = state.nodes,
     pub = ns.filter((n) => n.role === "public"),
     sum = (l, k) => l.reduce((s, n) => s + n[k], 0);
   drawPicker();
+  renderStudy(state.study_metrics);
   drawRate();
+  if (state.pair) {
+    const p = state.pair, connected = p.arm === "ioa";
+    let card = $("pairRun");
+    if (!card) {
+      card = document.createElement("div");
+      card.id = "pairRun";
+      $("intro").prepend(card);
+    }
+    card.innerHTML = `本组 RPM ${state.rpm.local_actual} · 两组共享限额<br>工作记录 ${p.work} · 用户操作 ${p.user_decisions}`;
+  }
   $("status").textContent = state.error
     ? "异常停止"
     : state.status === "idle" && state.completed ? "已完成"
@@ -611,18 +703,20 @@ function render() {
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
   const finished = state.completed && state.status === "idle";
+  const action = state.status === "idle" && state.elapsed ? "继续" : "开始";
   const startLabel = finished ? (state.mode === "fixture" ? "重新演示" : "已完成") :
-    state.status === "idle" && state.elapsed ? "继续实验" : "开始实验";
+    action + (state.mode === "fixture" ? "演示" : "实验");
   if ($("start").textContent !== startLabel)
     $("start").innerHTML = icon(finished && state.mode === "model" ? "check" : "play", 14) + startLabel;
   $("start").disabled = managing || state.status !== "idle" || (finished && state.mode === "model");
   $("start").title = finished && state.mode === "model" ? "清单已结束，可从实验菜单新建实验" : "";
   $("profilesButton").disabled = !state.profiles;
+  renderWorkers();
   $("stop").disabled = state.status !== "running";
   $("stats").innerHTML = [
     ["nodes", "启用节点", ns.filter((n) => !n.paused).length, ns.length],
     ["pulse", "对外并发", sum(pub, "remote_active"), sum(pub, "capacity")],
-    ["queue", "公共排队", sum(pub, "queue")],
+    ["queue", "公共排队", pub.reduce((s,n) => s + waitingCount(n, true), 0)],
     ["msg", "传递消息", state.messages],
     ...(ns.some(n => n.failed) ? [["queue", "待重试消息", sum(ns, "failed")]] : []),
     [
@@ -644,44 +738,42 @@ function render() {
     $(t).classList.toggle("selected", t === tab);
   for (let n of ns) {
     let el = $("n-" + n.id);
-    el.className =
-      "node " +
-      roleClass(n) +
-      (n.active ? " busy" : "") +
-      (n.paused ? " paused" : "") +
-      (n.failed ? " failed" : "") +
-      ((tab === "tasks" ? selected : filter) === n.id ? " chosen" : "");
+    el.classList.toggle("busy", !!n.active);
+    el.classList.toggle("paused", !!n.paused);
+    el.classList.toggle("failed", !!n.failed);
+    el.classList.toggle("chosen", (tab === "tasks" ? selected : filter) === n.id);
     renderNodeActivity(n, el);
+    const entry = $("entry-" + n.id);
+    if (n.role === "public") {
+      const waiting = waitingCount(n, true);
+      setText(entry.querySelector("small"), n.paused ? "暂停" : waiting ? "排队 " + waiting : n.failed ? "重试 " + n.failed : n.queue ? "待处理 " + n.queue : "");
+      setText(entry.querySelector("em"), n.remote_active + " / " + n.capacity);
+      if (entry.title !== el.title) entry.title = el.title;
+    } else if (n.agenda) {
+      const done = Math.min(n.done, n.agenda.length);
+      entry.title = agendaDone(n) ? "清单已结束" : "查看任务清单";
+      entry.querySelector(".track i").style.width = (100 * done / (n.agenda.length || 1)) + "%";
+      setText(entry.querySelector("em"), agendaDone(n) ? "已结束" : n.paused ? "暂停" : done + " / " + n.agenda.length);
+    }
   }
   $("phaseKey").hidden = state.mode !== "model";
   if (state.mode==="model") {
     const lanes=ns.flatMap(n=>n.activity||[]);
-    const counts={infer:0,tool:0,rpm_wait:0,idle:0};
+    const counts={infer:0,tool:0,rpm_wait:0,idle:0,inbox:sum(ns,"queue")};
     for(const a of lanes) if(a.phase in counts)counts[a.phase]++;
-    counts.idle=ns.reduce((s,n)=>s+Math.max(0,n.capacity+Number(!!n.initiative||n.role==="personal")-n.active),0);
-    for(const el of $("phaseKey").children)el.querySelector("b").textContent=counts[el.dataset.phase];
+    counts.idle=$("nodes").querySelectorAll('.slots [data-phase="idle"]').length;
+    for(const el of $("phaseKey").children)setText(el.querySelector("b"),counts[el.dataset.phase]);
   }
-  $("summary").innerHTML = pub
-    .map(
-      (n) =>
-        `<button class="entry ${roleClass(n)}" data-node="${n.id}"><i class="key"></i>${esc(n.label)}<span class="grow"></span><small>${n.paused ? "暂停" : n.queue ? "排队 " + n.queue : ""}</small><em>${n.remote_active} / ${n.capacity}</em></button>`,
-    )
-    .join("");
-  $("people").innerHTML = ns
-    .filter((n) => n.agenda)
-    .map((n) => {
-      const d = Math.min(n.done, n.agenda.length);
-      return `<button class="entry user" data-node="${n.id}" title="${agendaDone(n) ? "清单已结束" : "查看任务清单"}"><i class="key"></i>${esc(n.label)}<span class="track"><i style="width:${(100 * d) / (n.agenda.length || 1)}%"></i></span><em>${agendaDone(n) ? "已结束" : n.paused ? "暂停" : d + " / " + n.agenda.length}</em></button>`;
-    })
-    .join("");
   details();
 }
+const openDemo = new URLSearchParams(location.search).get("demo") === "1";
 function update(data, onFailure = toast) {
   if (data && state) data = { view: viewID(state), ...data };
+  let received = false;
   sync = sync
     .then(async () => {
       const since = cursor;
-      const view = state ? "&view=" + encodeURIComponent(viewID(state)) : "";
+      const view = state ? "&view=" + encodeURIComponent(viewID(state)) : openDemo ? "&view=fixture" : "";
       let r = await fetch(
         API + (data ? "/control" : "/state") + "?since=" + since + view,
         data
@@ -697,8 +789,9 @@ function update(data, onFailure = toast) {
         onFailure(info.error || "操作失败，请检查后端状态");
         return;
       }
-      let next = await r.json(),
-        init =
+      const next = await r.json();
+      received = true;
+      const init =
           !state ||
           viewID(state) !== viewID(next) ||
           state.nodes.length !== next.nodes.length ||
@@ -709,6 +802,7 @@ function update(data, onFailure = toast) {
         events = [];
         if (deletion.open) deletion.close();
         if ($("profilesDialog").open) $("profilesDialog").close();
+        if ($("workersDialog").open) $("workersDialog").close();
         if ($("modelDialog").open) $("modelDialog").close();
         follow = true;
         frozen = [];
@@ -719,6 +813,9 @@ function update(data, onFailure = toast) {
         n.contacts.join(",")!==by[n.id].contacts.join(","));
       const previousSocial = init ? null : state.social;
       state = next;
+      window.dispatchEvent(new CustomEvent("ioa:knowledge", {
+        detail: { mode: next.mode, experiment: next.experiment, graph: next.knowledge_graph ?? null },
+      }));
       by = Object.fromEntries(state.nodes.map((n) => [n.id, n]));
       $("community").hidden = state.social == null;
       if (init && tab==="community") {
@@ -732,6 +829,8 @@ function update(data, onFailure = toast) {
         if (!by[selected]?.agenda) selected = state.nodes.find(n => n.agenda)?.id;
         if (!by[filter]) filter = "";
         coords = {};
+        zoom = 1;
+        pan = [0, 0];
         build();
       }
       if (init || state.social !== previousSocial) updateCommunityMap(previousSocial);
@@ -750,6 +849,11 @@ function update(data, onFailure = toast) {
     })
     .catch((e) => {
       console.error(e);
+      if (received) {
+        $("link").textContent = "页面更新失败";
+        $("link").className = "off";
+        return;
+      }
       if (data) onFailure("未连接到后端，请重试");
       $("link").textContent = "连接中断";
       $("link").className = "off";

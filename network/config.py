@@ -4,6 +4,8 @@ from .tools import MODEL_TOOLS, OWNER_TOOLS
 
 RESERVED = {
     "ask_owner",
+    "file_work",
+    "report_blocker",
     "clarify",
     "silent",
     "start",
@@ -24,6 +26,18 @@ def prepare(config, visibility, *, restoring=False):
     if config["context_policy"] not in ("caller", "peer"):
         raise ValueError("Invalid context_policy")
     agents = config["agents"]
+    if "official_posts" in config:
+        posts = config["official_posts"]
+        if (
+            not config.get("social")
+            or not isinstance(posts, dict)
+            or set(posts) != {n for n, a in agents.items() if a["kind"] == "public"}
+            or any(
+                not isinstance(body, str) or not body.strip() or len(body) > 800
+                for body in posts.values()
+            )
+        ):
+            raise ValueError("Expected one official post per public agent")
     for a in agents.values():
         if restoring and a["kind"] == "expert":
             a["kind"] = "public"

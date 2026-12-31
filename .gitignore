@@ -9,6 +9,7 @@
 *.sqlite*
 *.runner.lock
 runs/
+dashboard/graphs/
 .local/
 node_modules/
 .venv/

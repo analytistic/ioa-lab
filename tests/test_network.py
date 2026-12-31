@@ -1,8 +1,10 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from network.demo import fixture_driver
 from network.world import World, dumps
@@ -73,6 +75,46 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
                 ).fetchone()[0],
                 2,
             )
+
+    async def test_a2a_queue_and_working_requests_survive_a_long_wait(self):
+        from a2a.types.a2a_pb2 import TaskState
+
+        from network.protocol import mark_working
+
+        # Two assistants contact the same service. Leave one message queued
+        # and simulate a dispatch interrupted before its first model response.
+        with World(self.path, self.c) as w:
+            await w.run(self.driver, limit=4, workers=1)
+            requests = w.db.execute(
+                "SELECT * FROM inbox WHERE kind='request' ORDER BY id"
+            ).fetchall()
+            self.assertEqual(len(requests), 2)
+            with w.db:
+                mark_working(w.db, requests[0])
+
+        with (
+            patch("time.time", return_value=time.time() + 86400),
+            World(self.path) as w,
+        ):
+            pending = [
+                w.view(m)["pending"] for m in w.heads() if m["kind"] == "continue"
+            ]
+            self.assertEqual(pending, [[r["dst"]] for r in requests])
+            await w.run(self.driver, limit=100)
+            for request in requests:
+                replies = w.db.execute(
+                    """SELECT q.sdk_state, r.dst, r.created-q.created, r.processed
+                       FROM inbox q JOIN inbox r ON r.reply=q.id AND r.kind='reply'
+                       WHERE q.id=?""",
+                    (request["id"],),
+                ).fetchall()
+                self.assertEqual(len(replies), 1)
+                state, target, elapsed, processed = replies[0]
+                self.assertEqual(state, TaskState.TASK_STATE_COMPLETED)
+                self.assertEqual(target, request["src"])
+                self.assertGreaterEqual(elapsed, 86400)
+                self.assertIsNotNone(processed)
+            self.assertFalse(w.db.execute("SELECT 1 FROM failures").fetchone())
 
     async def test_legacy_notes_import_once(self):
         with World(self.path, self.c) as w:
@@ -319,7 +361,8 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
                 8,
             )
 
-    def test_retry_blocks_only_one_ip(self):
+    def test_peer_policy_retry_blocks_only_one_ip(self):
+        self.c["context_policy"] = "peer"
         with World(self.path, self.c) as w:
             with w.db:
                 w.release(False)

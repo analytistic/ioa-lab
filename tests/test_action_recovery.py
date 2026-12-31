@@ -164,7 +164,7 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
             await act("u", "done")
             self.assertFalse(w.heads())
 
-    async def test_recovery_feedback_and_tool_budget_survive_restart(self):
+    async def test_recovery_feedback_and_tool_history_survive_restart(self):
         outputs = iter(
             [
                 '{"to":"pa","text":"hi"}',
@@ -218,3 +218,42 @@ class Recovery(unittest.IsolatedAsyncioTestCase):
                     ).fetchone()[0],
                     1,
                 )
+
+    async def test_further_tools_and_peer_contact_after_three_calls(self):
+        def fake(adapter, model, messages, *, capture):
+            payload = json.loads(messages[1]["content"])
+            view = payload.get("context", payload)
+            role = view["role"]
+            kind = view["event"]["kind"]
+            n = len(payload.get("tool_history", []))
+            if role == "user":
+                dst = "pa" if kind == "start" else "done"
+            elif kind in ("dialogue", "request"):
+                self.assertIn("memory_search", messages[0]["content"])
+                self.assertNotIn("No more model tools", messages[0]["content"])
+                if n < 6:
+                    dst = "memory_search"
+                else:
+                    dst = "service" if role == "personal" else "pa"
+            else:
+                dst = "wait" if view["pending"] else "u"
+            capture.update(
+                output=json.dumps({"to": dst, "text": f"query {n}"}), usage={}
+            )
+            return parse(capture["output"]), {}
+
+        with (
+            patch("harness.generate", side_effect=fake),
+            World(self.path, self.cfg, backend="model") as w,
+        ):
+            w.add({"id": "test", "user": "u", "request": "review"})
+            await w.run(for_world(w), limit=10)
+            by_actor = dict(
+                w.db.execute(
+                    "SELECT actor,max(step) FROM model_calls WHERE status='committed' GROUP BY actor"
+                )
+            )
+            self.assertEqual(by_actor, {"pa": 6, "service": 6, "u": 0})
+            self.assertEqual(
+                w.db.execute("SELECT finished FROM tasks").fetchone()[0], 1
+            )

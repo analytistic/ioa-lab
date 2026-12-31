@@ -36,11 +36,12 @@ from a2a.utils.errors import (
 from a2a.utils.task import apply_history_length, validate_history_length
 from starlette.applications import Starlette
 
-from . import task_index
+from . import attachments, task_index
 from .task_index import load as load
 
 
-def card(name, agent, base):
+def card(name, agent, base, files=False):
+    modes = attachments.MODES if files else ["text/plain"]
     description = agent["identity"]
     return AgentCard(
         name=agent.get("label", name),
@@ -52,8 +53,8 @@ def card(name, agent, base):
             )
         ],
         capabilities=AgentCapabilities(),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
+        default_input_modes=modes,
+        default_output_modes=modes,
         skills=[
             AgentSkill(
                 id=name,
@@ -81,7 +82,12 @@ class Endpoint(RequestHandler):
         self.scope = task_index.caller_scope(world.db, caller, root, parent)
 
     def app(self, base):
-        info = card(self.receiver, self.world.agents[self.receiver], base)
+        info = card(
+            self.receiver,
+            self.world.agents[self.receiver],
+            base,
+            attachments.enabled(self.world, self.receiver),
+        )
         return Starlette(
             routes=[
                 *create_agent_card_routes(info),
@@ -93,14 +99,20 @@ class Endpoint(RequestHandler):
         msg = params.message
         if msg.role != Role.ROLE_USER or not msg.message_id or msg.task_id:
             raise InvalidParamsError("Expected a new user message")
-        if not msg.parts or any(not p.HasField("text") for p in msg.parts):
-            raise ContentTypeNotSupportedError()
+        files = [p for p in msg.parts if not p.HasField("text")]
+        if files:
+            if not attachments.enabled(self.world, self.receiver):
+                raise ContentTypeNotSupportedError()
+            try:
+                attachments.validate(files)
+            except attachments.AttachmentError as exc:
+                raise ContentTypeNotSupportedError() from exc
         body = get_message_text(msg)
         if not body.strip():
             raise InvalidParamsError("Empty request")
         job = new_task_from_user_message(msg)
         try:
-            self.world.send(
+            mid = self.world.send(
                 self.root,
                 self.caller,
                 self.receiver,
@@ -110,6 +122,7 @@ class Endpoint(RequestHandler):
                 context_id=msg.context_id or None,
                 job=job,
             )
+            attachments.register(self.world.db, mid, files)
         except ValueError as exc:
             raise InvalidParamsError(str(exc)) from exc
         return job
@@ -197,9 +210,10 @@ async def history_page(world, view, peer, token=""):
     )
 
 
-async def submit(world, event, dst, body, requested):
+async def submit(world, event, dst, body, requested, files=()):
     endpoint = Endpoint(world, event["dst"], dst, event["task"], event["id"])
     request = SendMessageRequest(message=message(body, requested))
+    request.message.parts.extend(files)
     async with connect(endpoint) as client:
         responses = [r async for r in client.send_message(request)]
     result = responses[0].task
@@ -216,20 +230,23 @@ def mark_working(db, event):
     task_index.update(db, event["id"], job, TaskState.TASK_STATE_WORKING)
 
 
-async def finish(world, request, body):
+async def finish(world, request, body, files=()):
     row = world.db.execute(
         "SELECT * FROM inbox WHERE id=? AND kind='request'", (request,)
     ).fetchone()
     if not row["sdk_id"]:  # pre-SDK task outstanding at upgrade
+        if files:
+            raise attachments.AttachmentError("Legacy request is text-only")
         return world.send(row["task"], row["dst"], row["src"], body, "reply", request)
     job = Task.FromString(row["sdk_task"])
     job.artifacts.append(new_text_artifact("result", body))
+    job.artifacts[-1].parts.extend(files)
     task_index.update(world.db, request, job, TaskState.TASK_STATE_COMPLETED)
     async with connect(
         Endpoint(world, row["src"], row["dst"], row["task"], row["reply"])
     ) as client:
         completed = await client.get_task(GetTaskRequest(id=job.id))
-    return world.send(
+    mid = world.send(
         row["task"],
         row["dst"],
         row["src"],
@@ -237,3 +254,8 @@ async def finish(world, request, body):
         "reply",
         request,
     )
+    received = [p for a in completed.artifacts for p in a.parts if p.HasField("raw")]
+    if received != list(files):
+        raise attachments.AttachmentError("A2A file mismatch")
+    attachments.register(world.db, mid, received)
+    return mid

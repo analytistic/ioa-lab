@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -48,6 +49,14 @@ def parse(text):
         for k in ("to", "text", "private_note", "shared_note", "contextId")
         if isinstance(obj.get(k), str)
     }
+    if "attachments" in obj:
+        paths = obj["attachments"]
+        if not isinstance(paths, list) or not all(
+            isinstance(p, str) and p.strip() for p in paths
+        ):
+            raise ValueError("Expected a list of workspace paths")
+        if paths:
+            action["attachments"] = paths
     if isinstance(obj.get("save_contact"), bool):
         action["save_contact"] = obj["save_contact"]
     if obj["to"] == "done" and isinstance(obj.get("outcome"), str):
@@ -117,18 +126,7 @@ def generate(kind, model, messages, *, capture=None, profile=None):
         return env.action, agent.model.usage
     if kind != "pi":
         raise ValueError(kind)
-    env = {**os.environ, "LAB_PYTHON": sys.executable}
-    if profile:
-        # Only this request's child processes receive the selected credentials.
-        env.update(IOA_BASE_URL=profile.url, IOA_API_KEY=profile.key)
-    payload = json.dumps(
-        dict(
-            messages=messages,
-            modelId=model,
-            baseUrl=profile.url if profile else endpoint(),
-            options=profile.options() if profile else {},
-        )
-    )
+    env, payload = pi_input(model, messages, profile)
     raw = subprocess.run(
         ["node", "pi.mjs"],
         cwd=ROOT,
@@ -138,12 +136,59 @@ def generate(kind, model, messages, *, capture=None, profile=None):
         env=env,
         timeout=185,
     )
-    if raw.returncode == RATE_LIMIT_EXIT:
-        delay = json.loads(raw.stdout or "null")
+    return pi_result(raw.returncode, raw.stdout, capture)
+
+
+def pi_input(model, messages, profile):
+    env = {**os.environ, "LAB_PYTHON": sys.executable}
+    if profile:
+        # Only this request's child processes receive the selected credentials.
+        env.update(IOA_BASE_URL=profile.url, IOA_API_KEY=profile.key)
+        if getattr(profile, "slot", ""):
+            env["IOA_POOL_REQUEST"] = "1"
+    payload = json.dumps(
+        dict(
+            messages=messages,
+            modelId=model,
+            baseUrl=profile.url if profile else endpoint(),
+            options=profile.options() if profile else {},
+        )
+    )
+    return env, payload
+
+
+async def async_pi(model, messages, profile, capture):
+    """Run a single Pi adapter without parking a thread on the node process."""
+    env, payload = pi_input(model, messages, profile)
+    proc = await asyncio.create_subprocess_exec(
+        "node",
+        "pi.mjs",
+        cwd=ROOT,
+        env=env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        async with asyncio.timeout(185):
+            output, _ = await proc.communicate(payload.encode())
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    return pi_result(proc.returncode, output, capture)
+
+
+def pi_result(returncode, stdout, capture):
+    if returncode == RATE_LIMIT_EXIT:
+        delay = json.loads(stdout or "null")
         raise RateLimited(retry_after=delay)
-    if raw.returncode:
+    if returncode:
         raise AdapterFailure("Pi adapter failed")
-    result = json.loads(raw.stdout)
+    result = json.loads(stdout)
     if capture is not None:
         capture.update(output=result["text"], usage=result["usage"])
     if result.get("stopReason", "stop") != "stop":

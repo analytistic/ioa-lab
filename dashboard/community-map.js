@@ -13,16 +13,17 @@ function positionCommunity(x, y, roomForStatus) {
 }
 
 function drawCommunityLinks() {
-  if (communityHub.hidden) return;
+  const paths = new Map();
+  if (communityHub.hidden) return $("communityLinks").replaceChildren();
   const involved = new Set((state.social_map?.recent || []).map(a => a.actor));
-  const body = state.nodes.filter(n => n.role !== "user" && coords[n.id]).map(n => {
+  for (const n of state.nodes) {
+    if (n.role === "user" || !coords[n.id]) continue;
     const point = coords[n.id];
-    const path = `M${point.x} ${point.y} L${hubPosition.x} ${hubPosition.y}`;
-    return `<path data-actor="${esc(n.id)}" class="${involved.has(n.id) ? "recent" : ""} ${n.initiative ? "creator" : ""}" d="${path}"/>`;
-  });
-  $("communityLinks").innerHTML = body.join("");
-  const focus = $("nodes").querySelector("button:hover,button:focus-visible");
-  if (focus) illuminate(focus.dataset.node);
+    const d = `M${point.x} ${point.y} L${hubPosition.x} ${hubPosition.y}`;
+    const style = [involved.has(n.id) && "recent", n.initiative && "creator"].filter(Boolean).join(" ");
+    paths.set(n.id, {d, style});
+  }
+  syncPaths($("communityLinks"), "data-actor", paths);
 }
 
 function animateCommunity(action) {
@@ -47,10 +48,10 @@ function updateCommunityMap(previous) {
   $("hubActivity").textContent = "";
   communityHub.classList.remove("engaged");
   if (communityHub.hidden) return;
-  $("hubCount").textContent = map ? map.posts+" 帖" : "";
+  $("hubCount").textContent = map ? (map.posts + (map.official || 0))+" 帖" : "";
   const recent = (map?.recent || []).filter(a=>coords[a.actor] && by[a.actor]?.role!=="user");
   const describe = a => displayName(a.actor)+" · "+toolLabels[a.tool];
-  communityHub.title = ["查看社区 · 原创帖数", ...recent.slice(0,4).map(describe)].join("\n");
+  communityHub.title = [`社区 · 原创 ${map?.posts || 0} · 官网 ${map?.official || 0}`, ...recent.slice(0,4).map(describe)].join("\n");
   drawCommunityLinks();
   // Initial load, switching experiments and replays must not animate historical actions.
   if (previous == null || document.hidden) return;

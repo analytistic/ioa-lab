@@ -9,9 +9,11 @@ from pathlib import Path
 
 from . import (
     address_book,
+    attachments,
     call_trace,
     demo,
     observations,
+    owner_journal,
     protocol,
     recall,
     routing,
@@ -23,9 +25,11 @@ from . import (
     user_prompt,
 )
 from .activity import Activity
+from .admission import Operations
 from .config import prepare
 from .rate import DispatchStopped
 from .storage import dumps as dumps
+from .worker_config import MAX_CONCURRENCY, MODEL_SLOTS, POOL_MODEL_SLOTS, SANDBOX_SLOTS
 
 
 class World:
@@ -36,6 +40,12 @@ class World:
         self.rate = None
         self.catalog = None
         self.active = {}
+        # Resource ceilings apply to individual operations, never to parked
+        # inbox handlers. One channel remains ordered even while it is waiting.
+        self.model_slots = asyncio.BoundedSemaphore(POOL_MODEL_SLOTS)
+        self.sandbox_slots = asyncio.BoundedSemaphore(SANDBOX_SLOTS)
+        self.executors = None
+        self.operations = Operations(self)
         self.activity = Activity()
         self.write_lock = asyncio.Lock()
         creating = config is not None
@@ -75,10 +85,31 @@ class World:
             if creating:
                 self.db = storage.connect(resources, self.path, True)
                 storage.initialize(self.db, config, visibility, mode, backend)
-            sessions.setup(self.db, self.ips, self.pa)
+            # Only institutions with caller-selected A2A contexts can serve
+            # separate conversations from the same source concurrently.
+            self._context_queues = frozenset(
+                name
+                for name, a in self.agents.items()
+                if a["kind"] == "public"
+                and a.get("service_mode") != "individual"
+                and a["context_policy"] == "caller"
+            )
+            sessions.setup(self.db, self.ips, self.pa, self._queue_context)
             task_index.setup(self.db)
+            attachments.setup(self.db)
             call_trace.setup(self.db)
             observations.setup(self.db)
+            self.study = None
+            self.publisher = None
+            if config.get("study", {}).get("version") == "handoff1":
+                from studies.longitudinal import runtime
+
+                self.study = runtime
+                runtime.setup(self)
+                if "calendar" in config["study"]:
+                    from studies.longitudinal.publisher import Publisher
+
+                    self.publisher = Publisher(self, resources)
             if self.initial_contacts:
                 address_book.setup(self.db)
             if config.get("social"):
@@ -99,6 +130,8 @@ class World:
             ).fetchone()[0]
             if creating:
                 with self.db:
+                    if config.get("official_posts"):
+                        social.seed_official(self.db, config["official_posts"])
                     self.db.executemany(
                         "INSERT INTO agenda VALUES(?,0,0)",
                         ((owner,) for owner in self.plans),
@@ -131,6 +164,8 @@ class World:
             (task, actor, request, time.time()),
         )
         if actor in self.pa:
+            if self.study and task == f"{actor}-000001":
+                self.study.checkpoint(self, actor, 0, 0)
             self.send(task, "system", actor, request, "start")
         else:
             goal = self.agents[actor]["projects"][request]["goal"]
@@ -141,6 +176,8 @@ class World:
             self._add(t)
 
     def contacts(self, actor):
+        if self.study and self.config["study"]["arm"] == "solo":
+            return []
         return address_book.contacts(self, actor)
 
     def context_policy(self, receiver):
@@ -237,12 +274,19 @@ class World:
             self.db.execute("UPDATE delegates SET result=? WHERE child=?", (msg, reply))
         return msg
 
+    def _queue_context(self, dst, thread):
+        # The local thread of a reply is the parent's, not the wire exchange.
+        return thread if thread and dst in self._context_queues else ""
+
     def lane(self, m):
-        return m["dst"], m["channel"]
+        return m["dst"], m["channel"], self._queue_context(m["dst"], m["thread"])
+
+    def main_active(self, name):
+        return (name, "main", "") in self.active
 
     def heads(self):
-        # A consultation suspends its peer only. Its continuation takes precedence
-        # over newer requests on the same channel, even after process restart.
+        # Only the matching lane waits for a delegation or owner consultation.
+        # Pick the head before checking retry time so later messages cannot pass it.
         return [
             dict(r)
             for r in self.db.execute(
@@ -252,9 +296,10 @@ class World:
             JOIN tasks live ON live.id=i.task AND live.finished=0
             LEFT JOIN consultations c
             ON c.agent=i.dst AND c.peer=i.channel AND c.closed IS NULL
-            LEFT JOIN delegates d ON d.agent=i.dst AND d.peer=i.channel AND d.closed IS NULL
+            LEFT JOIN delegates d ON d.agent=i.dst AND d.peer=i.channel
+              AND d.queue_context=queue_context(i.dst,i.thread) AND d.closed IS NULL
             WHERE i.processed IS NULL AND (d.child IS NULL OR i.id=d.result) AND (c.request IS NULL OR i.id=c.decision)
-            GROUP BY i.dst,i.channel
+            GROUP BY i.dst,i.channel,queue_context(i.dst,i.thread)
           )
           SELECT i.*,t.owner FROM inbox i JOIN tasks t ON t.id=i.task
           WHERE i.id IN (SELECT id FROM eligible) AND t.finished=0
@@ -395,6 +440,13 @@ class World:
                     (name,),
                 )
             ][::-1]
+        if not is_user and attachments.enabled(self, name):
+            extra["file_transfer"] = True
+            incoming = attachments.received(self.db, m)
+            if incoming:
+                extra["received_files"] = incoming
+        if self.study:
+            self.study.extra_view(self, m, extra, targets)
         return dict(
             name=name,
             ip=self.ips.get(name),
@@ -404,7 +456,7 @@ class World:
                 # A saved card must not reveal private role instructions or
                 # additional service IDs mentioned in those instructions.
                 n: address_book.card(self, n)["description"]
-                if name in self.initial_contacts
+                if name in self.initial_contacts or self.study
                 else self.agents[n]["identity"]
                 for n in contacts
                 if n in self.agents and self.agents[n]["kind"] != "user"
@@ -426,6 +478,11 @@ class World:
     async def commit(self, m, v, result):
         a, usage = result
         dst, body = a["to"], a["text"]
+        files = a.get("_outgoing", ())
+        if "attachments" in a and (
+            not files or dst not in self.ips or m["dst"] not in self.ips
+        ):
+            raise attachments.AttachmentError("Expected an A2A file transfer")
         targets = v["targets"]
         if m["dst"] in self.initial_contacts and dst in self.ips:
             # The driver gets a copy of the original view. A tool can change the
@@ -453,8 +510,15 @@ class World:
             original
             and dst in self.ips
             and dst != original["src"]
-            and routing.creates_cycle(self.db, self.lane(m), (dst, self.ips[name]))
+            # A newly issued context cannot already be waiting on another call.
+            and (requested is not None or dst not in self._context_queues)
+            and routing.creates_cycle(
+                self.db,
+                self.lane(m),
+                (dst, self.ips[name], self._queue_context(dst, requested)),
+            )
         ):
+            files = ()
             dst, body = original["src"], "请求会形成循环等待，无法继续转交。"
         outcome = a.get("outcome")
         if dst != "done" or name not in self.pa or outcome not in user_prompt.OUTCOMES:
@@ -479,6 +543,7 @@ class World:
                     dict(
                         to=dst,
                         text=body,
+                        **({"attachments": a["attachments"]} if files else {}),
                         **({"outcome": outcome} if outcome else {}),
                         **({"contextId": requested} if requested else {}),
                         **(
@@ -509,14 +574,18 @@ class World:
                 a
                 if name in self.ips
                 else {"private_note": a.get("private_note")}
-                if journal
+                if journal and "_archive" not in a
                 else {},
                 self.shared(name),
             )
+        if journal and dst == "done" and "_archive" in a:
+            owner_journal.save(self.db, name, seq, a["_archive"])
         if original and m["kind"] == "reply":
             self.db.execute(
                 "UPDATE delegates SET closed=? WHERE result=?", (seq, m["id"])
             )
+        if self.study and self.study.on_commit(self, m, v, a, seq):
+            return
         if dst == "ask_owner":
             q = self.send(
                 task,
@@ -538,7 +607,7 @@ class World:
                 "UPDATE consultations SET decision=? WHERE question=?", (d, m["id"])
             )
         elif m["kind"] == "decision":
-            await protocol.finish(self, m["reply"], body)
+            await protocol.finish(self, m["reply"], body, files)
             self.db.execute(
                 "UPDATE consultations SET closed=? WHERE decision=?", (seq, m["id"])
             )
@@ -579,17 +648,17 @@ class World:
             self.activity.completed_tool(name, m["id"], dst)
         elif original:
             if dst == original["src"]:
-                await protocol.finish(self, original["id"], body)
+                await protocol.finish(self, original["id"], body, files)
             else:
-                child = await protocol.submit(self, m, dst, body, requested)
+                child = await protocol.submit(self, m, dst, body, requested, files)
                 self.db.execute(
-                    "INSERT INTO delegates(child,parent,agent,peer) VALUES(?,?,?,?)",
-                    (child, original["id"], name, m["channel"]),
+                    "INSERT INTO delegates(child,parent,agent,peer,queue_context) VALUES(?,?,?,?,?)",
+                    (child, original["id"], *self.lane(m)),
                 )
         elif owner in self.pa and (name == owner or dst == owner):
             self.send(task, name, dst, body, "dialogue", m["id"])
         else:
-            await protocol.submit(self, m, dst, body, requested)
+            await protocol.submit(self, m, dst, body, requested, files)
             self.send(
                 task,
                 "system",
@@ -665,6 +734,8 @@ class World:
         """One unfinished root per initiator. External requests run separately."""
         # Autonomous agents keep working during user tasks. Once all users
         # finish, drain already opened projects, without starting another.
+        if self.publisher:
+            self.publisher.advance()
         research_open = not experiment or self.users_pending()
         for u, pos, when in self.db.execute(
             "SELECT * FROM agenda ORDER BY owner"
@@ -694,26 +765,51 @@ class World:
             ):
                 if when > time.time() and (continuous or experiment or u in self.pa):
                     continue
-                self._start(f"{u}-{pos + 1:06d}", u, plan[pos % len(plan)])
+                task = f"{u}-{pos + 1:06d}"
+                request = plan[pos % len(plan)]
+                if self.publisher and u in self.pa:
+                    if pos >= len(plan):
+                        continue
+                    request = self.publisher.request(task, request)
+                    if request is None:
+                        continue
+                self._start(task, u, request)
                 self.db.execute(
                     "UPDATE agenda SET position=position+1 WHERE owner=?", (u,)
                 )
+
+    @property
+    def model_limit(self):
+        if (
+            self.catalog
+            and self.catalog.pool.capacity > 240
+            and self.rate
+            and self.rate.limit > 240
+        ):
+            return POOL_MODEL_SLOTS
+        return MODEL_SLOTS
 
     def _dispatch(self, decide, capacity):
         """Reserve one slot per channel. Local work has its own slot."""
 
         async def invoke(view):
-            return await decide(json.loads(dumps(view)))
+            await attachments.receive(self, view)
+            action, usage = await decide(json.loads(dumps(view)))
+            action.pop("_outgoing", None)
+            if "attachments" in action:
+                files = await attachments.collect(self, view, action)
+                action = dict(action, _outgoing=files)
+            return action, usage
 
-        busy = Counter(dst for dst, channel in self.active if channel != "main")
+        busy = Counter(dst for dst, channel, _ in self.active if channel != "main")
         for m in self.heads():
-            if len(self.active) >= capacity:
+            if capacity is not None and len(self.active) >= capacity:
                 break
             lane = self.lane(m)
-            dst, channel = lane
+            dst, channel, _ = lane
             if dst in self.paused or lane in self.active:
                 continue
-            if channel != "main":
+            if channel != "main" and self.executors is None:
                 if busy[dst] >= self.agents[dst]["max_parallel_ips"]:
                     continue
                 busy[dst] += 1
@@ -727,7 +823,9 @@ class World:
                         (time.time(), m["id"]),
                     )
             view = self.view(m)
-            self.activity.start(m, view, self.backend)
+            self.activity.start(
+                m, view, self.backend, queued=self.executors is not None
+            )
             self.active[lane] = (m, view, asyncio.create_task(invoke(view)))
 
     def _has_work(self):
@@ -746,15 +844,21 @@ class World:
         self,
         decide,
         limit=None,
-        workers=8,
+        workers=None,
         continuous=False,
         stop=None,
         *,
         experiment=False,
+        ray_workers=0,
+        worker_concurrency=MAX_CONCURRENCY,
     ):
         """Stop accepting work at the budget and drain all in-flight calls."""
-        if workers < 1 or (limit is not None and limit < 0):
+        if (workers is not None and workers < 1) or (limit is not None and limit < 0):
             raise ValueError("invalid budget")
+        if workers is None and self.backend == "fixture":
+            workers = 8
+        if self.publisher and continuous:
+            raise ValueError("Scheduled tasks have a finite agenda")
         if experiment:
             if continuous:
                 raise ValueError("Choose either continuous or single-pass operation")
@@ -763,9 +867,33 @@ class World:
         active = self.active
         done = 0
         stop = stop or asyncio.Event()
+        if self.backend == "model" and self.catalog and self.catalog.pool.routes:
+            from .rate import ModelRate
+
+            if self.rate is None:
+                self.rate = ModelRate.for_world(self)
+            else:
+                self.rate.bind(self)
+            self.rate.refresh()
+        if self.backend == "model" and ray_workers:
+            from .ray_pool import RayPool
+
+            path = self.catalog.path if self.catalog else None
+            self.executors = await RayPool(
+                ray_workers,
+                path,
+                concurrency=worker_concurrency,
+                wake=self.operations.wake,
+            ).start()
         try:
+            if self.publisher:
+                self.publisher.resume()
             while True:
-                capacity = workers if limit is None else min(workers, limit - done)
+                capacity = workers
+                if limit is not None:
+                    capacity = (
+                        limit - done if workers is None else min(workers, limit - done)
+                    )
                 draining = stop.is_set() or (
                     limit is not None and done + len(active) >= limit
                 )
@@ -851,6 +979,9 @@ class World:
             )
             active.clear()
             self.activity.live.clear()
+            if self.executors is not None:
+                pool, self.executors = self.executors, None
+                await pool.close()
         return done
 
     def snapshot(self, path):
